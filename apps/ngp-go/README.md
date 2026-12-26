@@ -1,63 +1,67 @@
 # ngp-go
 
-Neo Geo Pocket and Neo Geo Pocket Color emulator for ESP32-S3 handhelds, running the **RACE** core (libretro port).
+A **Neo Geo Pocket** and **Neo Geo Pocket Color** emulator for [Retro-Go](https://github.com/ducalex/retro-go), based on the **RACE** emulation core.
 
-Supports save states, cartridge battery saves, screenshots and automatic frameskip.
+`ngp-go` runs on ESP32, ESP32-S3, and ESP32-P4 Retro-Go handhelds with PSRAM, delivering smooth ~60 FPS gameplay with sound, cartridge Flash saves, save states, screenshots, and automatic monochrome/color detection.
+
+---
 
 ## Features
 
-- Standalone app in its own partition, so RACE's static tables don't use the internal RAM of the other emulators
-- Native 160x152 RGB565 output
-- Core memory (RAM, ROM, palette, sprite buffers) allocated in PSRAM only while the app runs
-- Sound chip emulated at 16 kHz and interpolated to 32 kHz output, to keep CPU load down on busy games
-- Cartridge flash (`.ngf`) is committed on save state, reset and shutdown
-- No BIOS file required
+- **Neo Geo Pocket & Neo Geo Pocket Color** support (monochrome `.ngp` titles are detected automatically)
+- **Full sound emulation** (SN76489-style PSG tone/noise channels and DAC audio)
+- **Cartridge Flash saves** (saved automatically to SD card, supporting single- and multi-block games)
+- **Save states & screenshots** through Retro-Go's Game Menu
+- **Compressed ROM support** (`.zip`)
 
-## ROMs
+---
 
-Put your ROM files here:
+## Supported ROMs
 
-```
-/sd/roms/ngp/
-```
+Place your ROM files in the `/roms/ngp/` folder on your SD card.
 
-Supported extensions: `.ngp`, `.ngc` (`.zip` is listed by the launcher, but uncompressed ROMs are the safe choice).
+| Extension | System / Format |
+| --- | --- |
+| `.ngc` | Neo Geo Pocket Color ROM |
+| `.ngp` | Neo Geo Pocket (monochrome) ROM |
+| `.zip` | Zipped `.ngc` or `.ngp` ROM |
 
-Example:
+> **Note on 4 MB ROMs (ESP32):** Original ESP32 devices have a 4 MB PSRAM limit, so they support 1 MB and 2 MB ROMs (the vast majority of the library). 4 MB ROMs such as *Metal Slug: 2nd Mission* require an ESP32-S3 or ESP32-P4 device with 8 MB or more PSRAM.
 
-```
-/sd/roms/ngp/Metal Slug 1st Mission.ngc
-/sd/roms/ngp/Sonic Pocket Adventure.ngc
-```
-
-### Where files are stored
-
-```
-/sd/retro-go/saves/    <- save states and cartridge saves (.ngf)
-```
-
-Screenshots and cover art follow the standard Retro-Go folders for `ngp`.
+---
 
 ## Controls
 
-| Handheld button | Neo Geo Pocket |
-|---|---|
-| D-pad | D-pad |
-| A | A |
-| B | B |
-| START | Option |
-| MENU | Game menu (save/load state, reset, quit) |
+| Retro-Go Input | Neo Geo Pocket |
+| --- | --- |
+| D-Pad (`Up` / `Down` / `Left` / `Right`) | Directional Stick |
+| `A` | `A` Button |
+| `B` | `B` Button |
+| `Start` or `Select` | `Option` Button |
+| `Menu` | Retro-Go Game Menu (Save/Load State, Reset, Screenshot, Quit) |
+| `Option` | Retro-Go Options Menu |
 
-The console is always emulated in colour mode.
+---
 
-## Credits
+## Emulator Options
 
-- **[pjcau/retro-go](https://github.com/pjcau/retro-go)**: the Retro-Go integration this app is based on, including the video, audio, input and save-state glue in `main/main_ngp.c`, from the [ESP32 Emu Turbo](https://github.com/pjcau/esp32-emu-turbo) project. Thanks to pjcau.
-- **RACE** (Neo Geo Pocket emulator by Flavor, with the NeoPop code it descends from) and the **[libretro](https://github.com/libretro) team** for the libretro port used here.
-- **[Retro-Go](https://github.com/ducalex/retro-go)** by ducalex and contributors: the frontend it runs on.
+Open the Retro-Go **Options** menu while in-game to adjust `ngp-go` settings:
+
+- **Frameskip** (`Off` / `Auto`, default: `Off`) — Renders every frame by default for the smoothest motion. Switch to `Auto` if you want Retro-Go's automatic frameskipping enabled.
+- **Language** (`English` / `Japanese`, default: `English`) — Sets the virtual console language used by dual-language (En/Ja) games. Takes effect after resetting or relaunching the game.
+- **Dark filter** (`Off`, `10%` – `50%`, default: `Off`) — Applies a darkening filter to mimic the appearance of the original non-backlit Neo Geo Pocket Color LCD screen.
+
+---
+
+## Credits & Acknowledgements
+
+`ngp-go` is built on the work of many talented open-source emulator developers:
+
+- **RACE** — Original Neo Geo Pocket / Color emulator by **Flavor**, **Judge**, **Koyote**, **Thor**, **Akop Karapetyan**, and the **libretro/RACE** contributors.
+- **NeoPop & MAME** — Sound chip and DAC emulation originally based on **neopop_uk**'s NeoPop and MAME's SN76496 implementation.
+- **CZ80** — Z80 CPU emulator by **Stéphane Dallongeville**.
+- **Retro-Go** — Handheld firmware platform by **ducalex** and contributors.
 
 ## License
 
-The RACE core is under the **GNU GPL v2 or later** (`components/race/src/license.txt`). Other files keep the licenses in their headers.
-
-ROMs are not included. Use only dumps of games you own.
+The RACE core is licensed under the **GNU General Public License v2 (GPL-2.0)** (see source headers for details).
