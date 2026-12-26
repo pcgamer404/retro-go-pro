@@ -1,0 +1,7 @@
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x009000, 0x004000,
+otadata,    data, ota,     0x00d000, 0x002000,
+phy_init,   data, phy,     0x00f000, 0x001000,
+launcher,   app,  ota_0,   0x010000, 0x120000,
+gta2-go,    app,  ota_1,   0x130000, 0x400000,
+gta2_sty,   data, 0x99,    0x530000, 0x700000,

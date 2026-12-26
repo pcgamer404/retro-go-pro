@@ -1,0 +1,7 @@
+{
+  "id": "gta2-go",
+  "title": "Grand Theft Auto 2",
+  "rom_extensions": ["gmp"],
+  "rom_folder": "gta2",
+  "launch_mode": "direct"
+}
