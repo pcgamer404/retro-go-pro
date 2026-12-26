@@ -7,7 +7,7 @@ For the full feature set, supported hardware list and general documentation, see
 ## What's New
 
 - **Neo Launcher UI** & unified **Ports** tab (`launch_mode: "direct"` ports launch immediately on `A`)
-- **Core Manager flash store reservations** for `gta2-go` (`[0x200000, 0x900000)`) and `fallout-go` (`[0x280000, 0x880000)`)
+- **App Manager flash store reservations** for `gta2-go` (`[0x200000, 0x900000)`) and `fallout-go` (`[0x280000, 0x880000)`)
 - **Faster SNES** (`snes-go`), **Neo Geo Pocket** (`ngp-go`), and **GBA dynarec** (`gbsp`, from [pjcau/retro-go](https://github.com/pjcau/retro-go))
 - **Arcade support:** added `mame-go`, ported from [pjcau/retro-go](https://github.com/pjcau/retro-go)
 - **USB DAC audio option** for the [ESP32-S3-DevKitC-1 v1.1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html) (see [USB DAC Audio](#usb-dac-audio))
@@ -21,7 +21,7 @@ For the full feature set, supported hardware list and general documentation, see
 | App | Folder / README | Notes |
 |---|---|---|
 | **Carmageddon** *(New)* | [apps/carma-go/](apps/carma-go/) | Direct-launch port (`launch_mode: "direct"`) |
-| **Grand Theft Auto 2** *(New)* | [apps/gta2-go/](apps/gta2-go/) | Decomp port with cheats, zoom, target line, low-overhead audio, Core Manager store `[0x200000, 0x900000)` |
+| **Grand Theft Auto 2** *(New)* | [apps/gta2-go/](apps/gta2-go/) | Decomp port with cheats, zoom, target line, low-overhead audio, App Manager store `[0x200000, 0x900000)` |
 | **Ridge Racer** *(New)* | [apps/rr-go/](apps/rr-go/) | Direct-launch port with performance optimizations |
 | **Pokemon Emerald** *(New)* | [apps/emerald-go/](apps/emerald-go/) | Direct-launch port with New Game+, legendary encounters, fixed saves/states |
 | **Pokemon FireRed** *(New)* | [apps/firered-go/](apps/firered-go/) | Direct-launch port with compact 4-bit Neo launcher art |
@@ -74,7 +74,7 @@ For the full feature set, supported hardware list and general documentation, see
 ## Highlights
 
 - **ROM Store** app: browse and download games directly on-device
-- **Core manager**: install emulator/port cores from the SD card into a shared flash pool
+- **App Manager**: install emulator/port apps from the SD card into a shared flash pool
 - **Turbo-fire** and **combo button** controls
 - Simplified **ROM art** placement (drop art right next to your ROMs)
 - Extra emulator cores and game ports beyond stock retro-go
@@ -121,31 +121,36 @@ Drop `retro_go_assistant.py` (or the built `.exe`) next to `rg_tool.py` and run 
 
 ## Additional Features
 
-### Core Manager
+### App Manager
 
-Emulator cores and ports no longer need a fixed partition each: they are
-installed into a shared flash pool (`apps`) at runtime. A core is a normal `.bin`, which
+Emulators and ports no longer need a fixed partition each: they are
+installed into a shared flash pool (`apps`) at runtime. Each app is a normal `.bin`, which
 `python rg_tool.py build-core <app>` produces in `apps_bin/`.
 
 1. Copy the `.bin` files to `/sd/apps/` on the SD card.
-2. Launcher **About** → **Core manager**.
+2. Launcher **About** → **App manager**.
 3. **Install from SD** → pick a file. **Boot now** starts it after a restart,
    **Delete** frees its space, **Format** clears the list.
 
-Installed ROM cores show up as normal launcher tabs, and `launch_mode: "direct"` ports are grouped under the unified **Ports** tab.
+Installed ROM-based apps show up as normal launcher tabs, and `launch_mode: "direct"` ports are grouped under the unified **Ports** tab.
+
+Some ports also reserve a writable flash store inside their own partition:
+- `mk64-go`: `[0x1DF000, 0xC00000)`
+- `gta2-go`: `[0x200000, 0x900000)`
+- `fallout-go`: `[0x280000, 0x880000)`
 
 The list is kept in two flash copies plus `/sd/apps/manifest.bak`. If both
 flash copies get damaged, the launcher restores from the SD copy and logs
 `Core manifest was missing, restored N core(s)`. Nothing erases the list at
-power-on, so a hung game cannot make installed cores disappear — use
+power-on, so a hung game cannot make installed apps disappear — use
 **Delete** / **Format** to remove them.
 
 When updating the firmware:
 
 - `retro-go_<ver>_<target>.img` is a full image; it overwrites the pool, so
-  installed cores must be reinstalled afterwards.
+  installed apps must be reinstalled afterwards.
 - `retro-go_<ver>_<target>_partial.img` ends where the pool starts and updates
-  bootloader + launcher only, keeping the installed cores:
+  bootloader + launcher only, keeping the installed apps:
 
   ```bash
   esptool.py --chip esp32s3 --port COM3 write_flash 0x0 retro-go_<ver>_<target>_partial.img
