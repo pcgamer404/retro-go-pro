@@ -30,6 +30,7 @@ static rg_surface_t *screen_surf = NULL;
 
 extern "C" void SDL_RG_SetSurface(rg_surface_t *surf);
 extern "C" void SDL_RG_ResetTiming();
+extern "C" void fo1_fcache_init(void);
 
 extern "C" {
 int chmod(const char *path, mode_t mode)
@@ -60,9 +61,9 @@ void compat_set_base_path(const char* basePath);
 }
 
 #if RG_SCREEN_PIXEL_FORMAT == 0
-#define FB_PIXEL_FORMAT RG_PIXEL_PAL565_BE
+#define FB_PIXEL_FORMAT RG_PIXEL_565_BE
 #else
-#define FB_PIXEL_FORMAT RG_PIXEL_PAL565_LE
+#define FB_PIXEL_FORMAT RG_PIXEL_565_LE
 #endif
 
 // Virtual mouse state (640x480 coordinate space)
@@ -176,7 +177,8 @@ extern "C" int SDL_RG_PollEvent(SDL_Event *event)
 
     static int64_t last_gamepad_poll = 0;
     int64_t now = rg_system_timer();
-    if (now - last_gamepad_poll < 16000) {
+    int64_t dt_us = now - last_gamepad_poll;
+    if (dt_us < 8000) {
         return 0;
     }
     last_gamepad_poll = now;
@@ -196,7 +198,14 @@ extern "C" int SDL_RG_PollEvent(SDL_Event *event)
         return 0;
     }
 
-    // Virtual mouse motion via D-pad
+    // Virtual mouse motion via D-pad (smooth ramp + dt-scaled so scrolling feels consistent)
+    static float s_cursor_fx = 320.0f;
+    static float s_cursor_fy = 240.0f;
+    static float s_cursor_speed = 0.0f;
+    if (dt_us < 8000) dt_us = 16000;
+    if (dt_us > 50000) dt_us = 50000;
+    float dt = (float)dt_us / 16000.0f;
+
     int dpad_keys[4] = {RG_KEY_UP, RG_KEY_DOWN, RG_KEY_LEFT, RG_KEY_RIGHT};
     int dx_table[4] = {0, 0, -1, 1};
     int dy_table[4] = {-1, 1, 0, 0};
@@ -204,27 +213,46 @@ extern "C" int SDL_RG_PollEvent(SDL_Event *event)
     int old_x = g_cursor_x;
     int old_y = g_cursor_y;
 
+    float vx = 0.0f, vy = 0.0f;
+    bool any_dpad = false;
     for (int d = 0; d < 4; d++) {
         if (current_input & dpad_keys[d]) {
+            any_dpad = true;
             if (g_dpad_hold_start[d] == 0) {
                 g_dpad_hold_start[d] = now;
             }
-            int64_t hold_us = now - g_dpad_hold_start[d];
-            int speed = 3;
-            if (hold_us > 350000) speed = 10;
-            else if (hold_us > 150000) speed = 6;
-
-            g_cursor_x += dx_table[d] * speed;
-            g_cursor_y += dy_table[d] * speed;
+            vx += (float)dx_table[d];
+            vy += (float)dy_table[d];
         } else {
             g_dpad_hold_start[d] = 0;
         }
     }
 
-    if (g_cursor_x < 0) g_cursor_x = 0;
-    if (g_cursor_x > 639) g_cursor_x = 639;
-    if (g_cursor_y < 0) g_cursor_y = 0;
-    if (g_cursor_y > 479) g_cursor_y = 479;
+    if (any_dpad) {
+        // Sync float tracker if game clamped/warped cursor
+        if (abs((int)s_cursor_fx - g_cursor_x) > 2) s_cursor_fx = (float)g_cursor_x;
+        if (abs((int)s_cursor_fy - g_cursor_y) > 2) s_cursor_fy = (float)g_cursor_y;
+
+        // Snappy acceleration: starts responsive at 5 px/frame, ramps smoothly to 16 px/frame
+        if (s_cursor_speed < 5.0f) s_cursor_speed = 5.0f;
+        else s_cursor_speed += 1.2f * dt;
+        if (s_cursor_speed > 16.0f) s_cursor_speed = 16.0f;
+
+        if (vx != 0.0f && vy != 0.0f) {
+            vx *= 0.7071f;
+            vy *= 0.7071f;
+        }
+        s_cursor_fx += vx * s_cursor_speed * dt;
+        s_cursor_fy += vy * s_cursor_speed * dt;
+        if (s_cursor_fx < 0.0f) s_cursor_fx = 0.0f;
+        if (s_cursor_fx > 639.0f) s_cursor_fx = 639.0f;
+        if (s_cursor_fy < 0.0f) s_cursor_fy = 0.0f;
+        if (s_cursor_fy > 479.0f) s_cursor_fy = 479.0f;
+        g_cursor_x = (int)(s_cursor_fx + 0.5f);
+        g_cursor_y = (int)(s_cursor_fy + 0.5f);
+    } else {
+        s_cursor_speed = 0.0f;
+    }
 
     if (g_cursor_x != old_x || g_cursor_y != old_y) {
         g_rel_dx += (g_cursor_x - old_x);
@@ -270,10 +298,10 @@ static bool reset_handler(bool hard)
     return true;
 }
 
-static void ensure_fallout_cfg(const char *data_dir, int game_version)
+static void ensure_fallout_cfg(const char *data_dir)
 {
     char cfg_path[512];
-    const char *cfg_name = (game_version == 1) ? "fallout.cfg" : "fallout2.cfg";
+    const char *cfg_name = "fallout.cfg";
     snprintf(cfg_path, sizeof(cfg_path), "%s/%s", data_dir, cfg_name);
 
     // If config does not exist, write optimal memory defaults
@@ -307,21 +335,15 @@ static void ensure_fallout_cfg(const char *data_dir, int game_version)
 
 static void fallout_engine_task(void *arg)
 {
-    int game_version = (int)(intptr_t)arg;
-    RG_LOGI("Starting Fallout %d engine task...\n", game_version);
+    (void)arg;
+    RG_LOGI("Starting Fallout 1 engine task...\n");
 
     char *argv_fake[] = {(char*)"fallout", NULL};
     int argc_fake = 1;
 
-    int ret = 0;
-    if (game_version == 1) {
-        ret = fo1::main(argc_fake, argv_fake);
-    } else {
-        RG_LOGE("Fallout 2 is not bundled in this Fallout 1 build.\n");
-        ret = -1;
-    }
+    int ret = fo1::main(argc_fake, argv_fake);
 
-    RG_LOGI("Fallout engine finished (returned %d), exiting.\n", ret);
+    RG_LOGI("Fallout 1 engine finished (returned %d), exiting.\n", ret);
     s_engine_exited = true;
     vTaskDelete(NULL);
 }
@@ -360,41 +382,10 @@ extern "C" void app_main(void)
     rg_storage_mkdir("/sd/roms");
     rg_storage_mkdir("/sd/roms/fallout");
     rg_storage_mkdir("/sd/roms/fallout/fallout1");
-    rg_storage_mkdir("/sd/roms/fallout/fallout2");
 
-    // Determine whether launching Fallout 1 or Fallout 2
-    int game_version = 1;
-    const char *rom_path = app ? app->romPath : NULL;
-    RG_LOGI("Launched with romPath: %s\n", rom_path ? rom_path : "(null)");
-
-    if (rom_path) {
-        if (strstr(rom_path, "Fallout 2") || strstr(rom_path, "fallout2") || strstr(rom_path, "2.fo")) {
-            game_version = 2;
-        } else if (strstr(rom_path, "Fallout 1") || strstr(rom_path, "fallout1") || strstr(rom_path, "1.fo")) {
-            game_version = 1;
-        } else {
-            // Auto-detect based on presence of master.dat
-            if (rg_storage_exists("/sd/roms/fallout/fallout1/master.dat") ||
-                rg_storage_exists("/sd/roms/fallout/fallout1/MASTER.DAT")) {
-                game_version = 1;
-            } else if (rg_storage_exists("/sd/roms/fallout/fallout2/master.dat") ||
-                       rg_storage_exists("/sd/roms/fallout/fallout2/MASTER.DAT")) {
-                game_version = 2;
-            }
-        }
-    }
-
-    // Set working directory
-    const char *data_dir = (game_version == 1) ? "/sd/roms/fallout/fallout1" : "/sd/roms/fallout/fallout2";
-
-    // Configure engine compatibility layer base path
-    if (game_version == 1) {
-        fo1::compat_set_base_path(data_dir);
-    } else {
-        rg_gui_alert("Fallout 2", "Fallout 2 is not bundled in this Fallout 1 core.");
-        rg_system_exit();
-        return;
-    }
+    // Set working directory directly to Fallout 1 data
+    const char *data_dir = "/sd/roms/fallout/fallout1";
+    fo1::compat_set_base_path(data_dir);
 
     char master_dat[512];
     snprintf(master_dat, sizeof(master_dat), "%s/master.dat", data_dir);
@@ -407,9 +398,8 @@ extern "C" void app_main(void)
     RG_LOGI("Target data_dir: %s, master.dat found: %d\n", data_dir, (int)found_master);
 
     if (!found_master) {
-        char alert_title[64];
+        const char *alert_title = "Fallout 1 Data Missing";
         char alert_msg[256];
-        snprintf(alert_title, sizeof(alert_title), "Fallout %d Data Missing", game_version);
         snprintf(alert_msg, sizeof(alert_msg),
                  "Please place master.dat and critter.dat in:\n%s/", data_dir);
         RG_LOGE("%s: %s\n", alert_title, alert_msg);
@@ -418,31 +408,33 @@ extern "C" void app_main(void)
         return;
     }
 
-    ensure_fallout_cfg(data_dir, game_version);
+    ensure_fallout_cfg(data_dir);
 
     // Change directory to game data directory
     chdir(data_dir);
 
-    // Initialize display surface (640x480, downscaled 2:1 to 320x240 by Retro-Go Core 1)
-    screen_surf = rg_surface_create(640, 480, FB_PIXEL_FORMAT, MEM_SLOW);
+    // Initialize native 320x240 RGB565 surface (true 2x2 box-average downsample in SDL_Flip)
+    screen_surf = rg_surface_create(320, 240, FB_PIXEL_FORMAT, MEM_SLOW);
     if (!screen_surf) {
-        RG_LOGE("Failed to allocate 640x480 paletted framebuffer\n");
+        RG_LOGE("Failed to allocate 320x240 RGB565 framebuffer\n");
         rg_system_exit();
         return;
     }
     SDL_RG_SetSurface(screen_surf);
 
-    if (!rg_settings_exists(NS_APP, "DispScaling")) {
-        rg_display_set_scaling(RG_DISPLAY_SCALING_FULL);
-    }
+    rg_display_set_scaling(RG_DISPLAY_SCALING_FULL);
+    rg_display_set_filter(RG_DISPLAY_FILTER_OFF);
 
-    // Start Fallout engine task with 56KB stack in PSRAM on Core 0
+    // Initialize 6 MB flash art cache on app_main's internal SRAM stack (required by esp_ota_get_running_partition)
+    fo1_fcache_init();
+
+    // Start Fallout 1 engine task with 56KB stack in PSRAM on Core 0
     TaskHandle_t task_handle = NULL;
     BaseType_t ret = xTaskCreatePinnedToCoreWithCaps(
         fallout_engine_task,
         "fallout",
         56 * 1024,
-        (void*)(intptr_t)game_version,
+        NULL,
         5,
         &task_handle,
         0,
@@ -456,7 +448,7 @@ extern "C" void app_main(void)
         return;
     }
 
-    RG_LOGI("Fallout %d task created successfully! handle=%p\n", game_version, task_handle);
+    RG_LOGI("Fallout 1 task created successfully! handle=%p\n", task_handle);
 
     // Main thread yields and processes system events (on internal SRAM stack)
     while (!s_engine_exited) {

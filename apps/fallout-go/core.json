@@ -1,7 +1,7 @@
 {
   "id": "fallout-go",
-  "title": "Fallout",
-  "launch_mode": "rom",
+  "title": "Fallout 1",
+  "launch_mode": "direct",
   "rom_extensions": ["fo"],
   "rom_folder": "fallout"
 }

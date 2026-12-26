@@ -1,3 +1,4 @@
+#pragma GCC optimize("O3")
 #include "SDL_video.h"
 #include "SDL.h"
 #include "SDL_blit.h"
@@ -8,6 +9,10 @@
 SDL_Surface* primary_surface = NULL;
 static rg_surface_t *rg_screen = NULL;
 static uint16_t shadow_palette[256];
+// SWAR 2x2 RGB565 averaging LUT in internal SRAM (1 KB):
+// Packing: R(5b) @ bits 22..26, G(6b) @ bits 11..16, B(5b) @ bits 0..4
+// Adding 4 entries never overflows into adjacent channels (2 spare guard bits each).
+static DRAM_ATTR uint32_t s_swar_lut[256];
 static int64_t last_frame_time = 0;
 static uint32_t frame_wait_us;
 
@@ -245,13 +250,14 @@ int SDL_SetColors(SDL_Surface *surface, SDL_Color *colors, int firstcolor, int n
     for (int i = 0; i < ncolors; i++) {
         int idx = firstcolor + i;
         if (idx >= 256) break;
-        
+
         uint16_t r = colors[i].r >> 3;
         uint16_t g = colors[i].g >> 2;
         uint16_t b = colors[i].b >> 3;
+        s_swar_lut[idx] = ((uint32_t)r << 22) | ((uint32_t)g << 11) | (uint32_t)b;
         uint16_t color = (uint16_t)((r << 11) | (g << 5) | b);
         
-        if (rg_screen && rg_screen->format == RG_PIXEL_PAL565_BE) {
+        if (rg_screen && (rg_screen->format == RG_PIXEL_PAL565_BE || rg_screen->format == RG_PIXEL_565_BE)) {
             color = (color << 8) | (color >> 8);
         }
         shadow_palette[idx] = color;
@@ -419,11 +425,33 @@ int SDL_Flip(SDL_Surface *screen)
     // Wait for display to be ready
     frame_wait_us += wait_for_display();
 
-    // Update palette from shadow
-    memcpy(rg_screen->palette, shadow_palette, 256 * 2);
-
-    if (screen->pixels != rg_screen->data) {
-        memcpy(rg_screen->data, screen->pixels, (size_t)(screen->w * screen->h));
+    // Ultra-fast SWAR 2x2 RGB565 box-average downsample (640x480 PAL -> 320x240 RGB565).
+    // Averages R, G, and B in parallel in one 32-bit sum using a 1 KB internal-SRAM LUT.
+    if ((rg_screen->format == RG_PIXEL_565_BE || rg_screen->format == RG_PIXEL_565_LE) &&
+        screen->w == 640 && screen->h == 480 &&
+        rg_screen->width == 320 && rg_screen->height == 240) {
+        const uint8_t *src = (const uint8_t *)screen->pixels;
+        uint16_t *dst = (uint16_t *)rg_screen->data;
+        const int pitch = screen->pitch;
+        const bool swap = (rg_screen->format == RG_PIXEL_565_BE);
+        const uint32_t *lut = s_swar_lut;
+        for (int y = 0; y < 240; y++) {
+            const uint16_t *row0 = (const uint16_t *)(src + (y * 2) * pitch);
+            const uint16_t *row1 = (const uint16_t *)(src + (y * 2 + 1) * pitch);
+            uint16_t *drow = dst + y * 320;
+            for (int x = 0; x < 320; x++) {
+                uint16_t v0 = row0[x];
+                uint16_t v1 = row1[x];
+                uint32_t sum = lut[v0 & 0xFFu] + lut[v0 >> 8] + lut[v1 & 0xFFu] + lut[v1 >> 8];
+                uint16_t c = (uint16_t)(((sum >> 13) & 0xF800u) | ((sum >> 8) & 0x07E0u) | ((sum >> 2) & 0x001Fu));
+                drow[x] = swap ? (uint16_t)((c << 8) | (c >> 8)) : c;
+            }
+        }
+    } else {
+        memcpy(rg_screen->palette, shadow_palette, 256 * 2);
+        if (screen->pixels != rg_screen->data) {
+            memcpy(rg_screen->data, screen->pixels, (size_t)(screen->w * screen->h));
+        }
     }
     
     rg_display_submit(rg_screen, 0);

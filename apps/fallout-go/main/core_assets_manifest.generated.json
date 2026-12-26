@@ -1,9 +1,9 @@
 {
   "schema": 2,
   "id": "fallout-go",
-  "title": "Fallout",
+  "title": "Fallout 1",
   "version": "",
-  "launch_mode": "rom",
+  "launch_mode": "direct",
   "rom_extensions": [
     "fo"
   ],

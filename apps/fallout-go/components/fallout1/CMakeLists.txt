@@ -107,11 +107,12 @@ set(FO1_SRCS
     "../../fallout1-ce/src/plib/gnw/touch.cc"
     "../../fallout1-ce/src/plib/gnw/vcr.cc"
     "../../fallout1-ce/src/plib/gnw/winmain.cc"
+    "../../main/fo1_flash_cache.c"
 )
 
 set(COMPONENT_SRCS ${FO1_SRCS})
 set(COMPONENT_ADD_INCLUDEDIRS "../../fallout1-ce/src")
-set(COMPONENT_REQUIRES "fallout_common" "retro-go")
+set(COMPONENT_REQUIRES "fallout_common" "retro-go" "spi_flash" "app_update")
 
 register_component()
 

@@ -13,8 +13,3 @@ entries:
 archive: libfallout1.a
 entries:
     * (fallout_psram_scheme)
-
-[mapping:fallout2_psram_mapping]
-archive: libfallout2.a
-entries:
-    * (fallout_psram_scheme)
