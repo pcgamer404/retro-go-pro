@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "id": "carma-go",
+  "title": "Carmageddon",
+  "version": "",
+  "launch_mode": "direct",
+  "rom_extensions": [
+    "bat"
+  ],
+  "rom_folder": "carmageddon",
+  "art": [
+    "background.png",
+    "logo.png",
+    "banner.png"
+  ]
+}

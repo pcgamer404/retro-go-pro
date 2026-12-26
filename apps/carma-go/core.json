@@ -1,0 +1,7 @@
+{
+  "id": "carma-go",
+  "title": "Carmageddon",
+  "launch_mode": "direct",
+  "rom_extensions": ["bat"],
+  "rom_folder": "carmageddon"
+}
