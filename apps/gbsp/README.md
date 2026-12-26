@@ -1,101 +1,148 @@
-# pokegbsp: Game Boy Advance for Retro-Go (ESP32-S3)
+# gpSP for Retro-Go
 
-Game Boy Advance emulator app for [Retro-Go](https://github.com/pjcau/retro-go), built on
-**gpSP** with an **Xtensa LX7 dynamic recompiler** (ARM7TDMI to Xtensa). Targets the ESP32-S3
-handheld (16 MB flash, 8 MB octal PSRAM). The launcher's **GBA** tab runs this app.
+A **Game Boy Advance emulator** for [Retro-Go](https://github.com/ducalex/retro-go)
+handhelds, based on **gpSP**. Play GBA games through Retro-Go's launcher, with
+standard menus for controls, display settings, audio and saving.
+
+## ESP32 support
+
+| Chip | CPU emulation | What to expect |
+| --- | --- | --- |
+| **ESP32** | Interpreter | Basic GBA support. Performance is limited, and many games run too slowly for comfortable play. |
+| **ESP32-S3** | Xtensa dynamic recompiler | Faster emulation, with a per-game interpreter fallback for compatibility. |
+| **ESP32-P4** | RISC-V dynamic recompiler | Hardware-specific dynamic recompilation for GBA emulation. Performance varies by game. |
+
+Game speed depends on the game, device configuration, available PSRAM and SD card
+performance. The emulator caches ROM data in PSRAM and can load additional pages
+from the SD card when a game is larger than the cache.
 
 ## Features
 
-- **Dynarec for ARM and Thumb**, translation caches in executable PSRAM, with guard areas that
-  report an overrun instead of corrupting the heap.
-- **Interpreter fallback per game**: after three crashes or hangs the dynarec is disabled for
-  that ROM (a power cut or an app switch is not counted as a crash, because the reset reason is
-  checked). Games that rewrite their own code also drop to the interpreter. Both are recorded
-  in `<rom>.jit` and can be overridden by *Fast CPU (dynarec)* in the options menu.
-- **Scanline renderer on core 1**, triple-buffered, with a paged copy of VRAM so CPU/DMA writes
-  do not wait for the renderer.
-- **ROM cache in PSRAM**; ROMs larger than the cache are paged from the SD card.
-- **Battery saves** (SRAM, Flash, EEPROM). Flash is configured for 128 KB so Pokemon hacks that
-  need the second bank save correctly; the save *type* is still detected per game. Saves are
-  copied to a snapshot and written by a background task once the game stops writing, then
-  replaced atomically (a power cut cannot destroy the previous save).
-- **Frameskip that works with the core-1 renderer**: *Auto* (the default) measures what a drawn and a skipped frame really cost in the running game, raises the level when the speed drops below 96% and lowers it again when the scene can carry it; 0/1/2 can also be pinned in the options menu. A skipped frame still emulates the game at 60 Hz, it just does not draw or submit that one. A scene that gets much lighter all at once (a race ends, a menu opens) gives back a level as soon as a drawn frame fits the 60 Hz budget instead of waiting out the usual hold.
-- **Loading screen** while the ROM is copied into the PSRAM cache: the game's name, a progress bar and the percentage, instead of Retro-Go's hourglass sitting alone on a blank screen for the whole load.
-- **Save states** and screenshots through the standard Retro-Go menus.
-- **Real-time clock** for the games in the gpSP database that have one (Pokemon Ruby, Sapphire
-  and Emerald among them): berries, tides and the day/night cycle follow the handheld clock.
-- Optional official GBA BIOS, and Audio enable / Frameskip switches (per game).
+- **GBA games from the Retro-Go launcher**, using extracted `.gba` files.
+- **In-game battery saves** for SRAM, Flash and EEPROM cartridges, including
+  games that require 128 KB Flash.
+- **Save states and screenshot previews** through Retro-Go's game menu.
+- **Automatic real-time clock support** for recognized games that use it,
+  including Pokemon Ruby, Sapphire and Emerald.
+- **Stereo audio**, with an option to disable sound emulation.
+- **Automatic or manual frameskip** to balance drawing and emulation speed.
+- **Optional rendering on the second CPU core** and selectable frame buffering.
+- **Optional external GBA BIOS**, with a built-in BIOS available by default.
+- **Per-game dynarec recovery on ESP32-S3**, with a Fast CPU option to retry or
+  switch between the dynarec and interpreter.
+
+## Getting started
+
+1. Put extracted `.gba` games in Retro-Go's GBA ROM directory.
+2. Optionally add a GBA BIOS named `gba_bios.bin` to Retro-Go's BIOS directory.
+   It must be exactly **16 KB**. If it is missing or invalid, the built-in BIOS
+   is used.
+3. Launch a game from the **GBA** section of Retro-Go.
+4. Open the game or options menu to adjust settings or manage save states.
+
+A typical SD-card layout is:
+
+```text
+roms/
+  gba/
+    Game.gba
+retro-go/
+  bios/
+    gba_bios.bin          # Optional
+  saves/
+    gba/                 # Created and managed by Retro-Go
+```
+
+These are the standard locations; a Retro-Go build can customize its storage
+paths. **ZIP archives are not supported**: extract the `.gba` file before playing.
 
 ## Controls
 
-| GBA | Handheld |
-|-----|----------|
-| D-pad | D-pad |
-| A | A |
-| B | B |
-| L | L or X |
-| R | R or Y |
-| Start | Start |
-| Select | Select |
-| Retro-Go menu | Menu (or Option) |
+| Action | Handheld key |
+| --- | --- |
+| GBA D-pad | D-pad |
+| GBA A / B | A / B |
+| GBA L | L or X |
+| GBA R | R or Y |
+| GBA Start / Select | Start / Select |
+| Retro-Go game menu | Menu |
+| Retro-Go options menu | Option |
 
-## Files on the SD card
+Available keys depend on the handheld's Retro-Go configuration.
 
+## Saves and the cartridge clock
+
+**Battery saves** are the game's own saved progress, separate from Retro-Go's
+save states. Save names are generated automatically from the ROM filename.
+
+| File | Purpose |
+| --- | --- |
+| `Game.gba.sram` | In-game battery save |
+| `*.sav` | Retro-Go save states |
+| `*.png` | Save-state screenshot previews |
+| `Game.gba.sram.rtc` | Cartridge clock metadata, for games using RTC |
+| `Game.gba.sram.jit` | ESP32-S3 per-game dynarec recovery information |
+
+ESP32-S3 and ESP32-P4 can write battery saves in the background. On the original
+ESP32, pending saves are written when opening a menu or exiting. Use Retro-Go's
+menu to leave a game so pending writes can finish.
+
+**RTC is automatic** and needs no emulator setting. It uses valid device time or
+the saved cartridge clock, with an offline clock when device time is unavailable.
+The clock advances during play and is saved between sessions. Time spent powered
+off can only be accounted for when the device has a reliable clock to provide it.
+
+## Emulator options
+
+| Option | Purpose |
+| --- | --- |
+| **Audio enable** | Enable or disable sound emulation. |
+| **Frameskip** | Use Auto, draw every frame, or select a fixed skipping level. Auto is the recommended starting point. |
+| **Renderer** | Choose synchronous rendering or the second-core renderer. |
+| **Buffering** | Choose single, double or triple buffering. |
+| **Fast CPU (dynarec)** | ESP32-S3 only: enable the dynarec or use the slower interpreter. |
+
+The defaults use **double buffering** on all chips, with **second-core rendering
+on ESP32-S3/P4** and **synchronous rendering on ESP32**. Renderer and buffering
+changes require a restart. Automatic frameskip skips drawing while continuing
+CPU emulation, controls and audio.
+
+## Building
+
+From the Retro-Go repository root, with its ESP-IDF environment configured:
+
+```sh
+python rg_tool.py --target YOUR_TARGET build gbsp
 ```
-/sd/roms/gba/                        ROMs (.gba, or .zip) - the launcher's GBA tab
-/sd/roms/pokegbsp/bios/gba_bios.bin  optional official BIOS
-/sd/roms/pokegbsp/saves/<rom>.sav    battery save for each ROM
-/sd/roms/pokegbsp/cache/<rom>.jit    per-game dynarec state (created on first run)
-```
 
-Save states follow Retro-Go's own layout. The GBA save type is detected from the game's
-accesses, as in upstream gpSP; delete `<rom>.jit` to give the dynarec another chance.
-
-With debug logging enabled the app writes a `perf:` line every 5 seconds with the average
-frame cost split into `exec` (core 0), `wait` (blocked on the core-1 renderer), `disp`
-(display submit) and `audio`, plus the number of ROM pages read from the SD card and the
-current frameskip level. `page` climbing steadily means the ROM does not fit in the PSRAM
-cache and the game is paging.
-
-## Build and flash
-
-Part of the Retro-Go tree (ESP-IDF 5.x). From the tree root:
-
-```
-python rg_tool.py build pokegbsp --target my-handheld
-python rg_tool.py flash pokegbsp --target my-handheld
-```
-
-The app partition is under 1 MB; the default 2 MB partition is plenty.
-
-Environment switches:
-
-| Variable | Effect |
-|----------|--------|
-| `GBAJIT=0` | Interpreter only: `xjit`/`esp_mm` and the translated-code paths are not built |
+Replace `YOUR_TARGET` with the Retro-Go target for your handheld. Follow the
+firmware project's installation instructions for your device.
 
 ## Limitations
 
-- No link cable / RFU multiplayer and no rumble motor support.
-- The RTC is the handheld's clock, set in Retro-Go's settings; it runs while the device is off
-  only as far as that clock is maintained.
-- Games that generate code at run time can force the interpreter (see above).
-- Audio uses gpSP's resampler at 32.768 kHz; it is not cycle-exact.
+- Game compatibility and speed vary; full-speed emulation is not guaranteed.
+- Games larger than the ROM cache can experience pauses while reading the SD card.
+- Link cable/RFU multiplayer and rumble output are not supported.
+- Save-state compatibility between different CPU backends is not guaranteed.
 
-## Credits
+## Credits and thanks
 
-- **[pjcau](https://github.com/pjcau)**: the Xtensa gpSP dynarec, `xjit`, the scanline renderer
-  and the Retro-Go integration, from
-  [xtensa-68000-dynarec](https://github.com/pjcau/xtensa-68000-dynarec) and
-  [retro-go](https://github.com/pjcau/retro-go). This app builds on that work.
-- **gpSP team**: **Exophase** (original gpSP), **notaz**
-  ([gpsp](https://github.com/notaz/gpsp), dynarec and platform work), **davidgfnet**
-  ([gpsp libretro](https://github.com/davidgfnet/gpsp), current maintainer), and the libretro
-  contributors of `gbsp-libretro`.
-- **[Retro-Go](https://github.com/ducalex/retro-go)** by ducalex and contributors, and the
-  retro-go-pro fork this app is integrated into.
+This port builds on the work of the following developers and projects:
+
+- **[pjcau](https://github.com/pjcau)**: the Xtensa gpSP dynarec, `xjit`, the
+  scanline renderer and the Retro-Go integration for the ESP32-S3 version.
+- **[Irak4t0n / HowBoyAdvance](https://github.com/Irak4t0n/HowBoyAdvance)**:
+  the initial ESP32-P4 gpSP dynarec work.
+- **[rapha-tech](https://github.com/rapha-tech)**: porting the ESP32-P4 version
+  to Retro-Go.
+- **gpSP contributors**: Exophase for the original emulator,
+  [notaz](https://github.com/notaz/gpsp),
+  [davidgfnet](https://github.com/davidgfnet/gpsp), and the libretro contributors.
+- **[Retro-Go](https://github.com/ducalex/retro-go)**: ducalex and contributors
+  for the handheld firmware platform.
 
 ## License
 
-`components/gbsp-libretro` is GPL-2.0 (see its `COPYING`). `components/xjit` carries its own
-`COPYING`. Follow the license of each directory when redistributing.
+Bundled components retain their respective licenses. See
+[gpSP's COPYING](components/gbsp-libretro/COPYING) and
+[xjit's COPYING](components/xjit/COPYING).

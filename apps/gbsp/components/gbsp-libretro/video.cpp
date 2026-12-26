@@ -24,9 +24,12 @@ extern "C" {
 
 u16* gba_screen_pixels = NULL;
 
+#include "gpsp_video.h"
+#include "gpsp_log.h"
+#define GPSP_VIDEO_SNAPSHOTS 1
 #define get_screen_pixels()   gba_screen_pixels
 
-#if defined(XTENSA_ARCH) && defined(RETRO_GO) && defined(ESP_PLATFORM)
+#if defined(GPSP_VIDEO_SNAPSHOTS)
 /* The renderer (core 1, drawing lines late) reads its own copy of VRAM:
    CPU and DMA write the live VRAM and mark 1 KB pages dirty, and the dirty
    pages are copied into the renderer's copy when the next line is queued,
@@ -37,10 +40,11 @@ extern "C" { u8 *gbsp_rvram; u32 gbsp_vram_dirty[3]; u8 gbsp_vram_dirty_any; voi
 static inline u8 *gbsp_live_vram(void) { return vram; }   /* before vram is redefined */
 #define live_vram gbsp_live_vram()
 #undef vram
-#define vram gbsp_rvram   /* everything below is the renderer's view */
+static u8 *render_vram;
+#define vram render_vram   /* everything below is the renderer's view */
 #endif
 
-#ifdef RETRO_GO
+#ifdef GPSP_VIDEO_SNAPSHOTS
 /* esp32-emu-turbo: the scanline renderer reads a snapshot of the display
    registers and affine references taken at that line's hblank (core 0), so
    it can draw on core 1 while core 0 emulates the following lines. */
@@ -95,7 +99,6 @@ static s32 r_affine_x[2], r_affine_y[2];
 #define render_oam oam_ram
 #endif
 #define get_screen_pitch()    GBA_SCREEN_PITCH
-
 typedef struct {
   u16 attr0, attr1, attr2, attr3;
 } t_oam;
@@ -203,12 +206,12 @@ static inline s32 signext28(u32 value)
 
 void video_reload_counters()
 {
-  /* This happens every Vblank */
   affine_reference_x[0] = signext28(live_ioreg32(REG_BG2X_L));
   affine_reference_y[0] = signext28(live_ioreg32(REG_BG2Y_L));
   affine_reference_x[1] = signext28(live_ioreg32(REG_BG3X_L));
   affine_reference_y[1] = signext28(live_ioreg32(REG_BG3Y_L));
 }
+
 
 // Renders non-affine tiled background layer.
 // Will process a full or partial tile (start and end within 0..8) and draw
@@ -354,9 +357,15 @@ static inline void render_tile_Nbpp(
 }
 
 
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 template<typename stype, rendtype rdtype, bool isbase, bool is8bpp>
 static inline __attribute__((always_inline)) void render_scanline_text_fast(u32 layer,
  u32 start, u32 end, void *scanline, const u16 * paltbl)
+#else /* GBSP_BACKEND_VARIANT */
+template<typename stype, rendtype rdtype, bool isbase, bool is8bpp>
+static void render_scanline_text_fast(u32 layer,
+ u32 start, u32 end, void *scanline, const u16 * paltbl)
+#endif /* GBSP_BACKEND_VARIANT */
 {
   u32 bg_control = read_ioreg(REG_BGxCNT(layer));
   u16 vcount = read_ioreg(REG_VCOUNT);
@@ -554,12 +563,25 @@ static void render_scanline_text_mosaic(u32 layer,
   u16 bgcolor = paltbl[0];
 
   // Iterate pixel by pixel, loading data every N pixels to honor mosaic effect
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+  u8 pval = 0;
+  u32 mctr = 0;
+  for (u32 i = 0; start < end; start++, i++, dest_ptr++) {
+#else /* GBSP_BACKEND_VARIANT */
   u8 pval = 0;
   for (u32 i = 0; start < end; start++, i++, dest_ptr++) {
+#endif /* GBSP_BACKEND_VARIANT */
     u16 tile = eswap16(*map_ptr);
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+    // Counter-based mosaic (see render_affine_background for rationale).
+    if (!mctr) {
+      const u8 *tile_ptr = &tile_base[(tile & 0x3FF) * (is8bpp ? 64 : 32)];
+#else /* GBSP_BACKEND_VARIANT */
 
     if (!(i % mosh)) {
       const u8 *tile_ptr = &tile_base[(tile & 0x3FF) * (is8bpp ? 64 : 32)];
+#endif /* GBSP_BACKEND_VARIANT */
 
       bool hflip = (tile & 0x400);
       if (tile & 0x800)
@@ -576,9 +598,17 @@ static void render_scanline_text_mosaic(u32 layer,
           pval = (tile_ptr[(7 - hoffset % 8) >> 1] >> (((hoffset & 1) ^ 1) * 4)) & 0xF;
         else
           pval = (tile_ptr[(hoffset % 8) >> 1] >> ((hoffset & 1) * 4)) & 0xF;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      }
+      mctr = mosh;
+    }
+    mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
       }
     }
 
+#endif /* GBSP_BACKEND_VARIANT */
     if (is8bpp) {
       if (pval) {
         if (rdtype == FULLCOLOR)
@@ -619,9 +649,15 @@ static void render_scanline_text_mosaic(u32 layer,
   }
 }
 
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 template<typename stype, rendtype rdtype, bool isbase>
 static inline __attribute__((always_inline)) void render_scanline_text_body(u32 layer,
  u32 start, u32 end, void *scanline, const u16 * paltbl)
+#else /* GBSP_BACKEND_VARIANT */
+template<typename stype, rendtype rdtype, bool isbase>
+static void render_scanline_text(u32 layer,
+ u32 start, u32 end, void *scanline, const u16 * paltbl)
+#endif /* GBSP_BACKEND_VARIANT */
 {
   // Tile mode has 4 and 8 bpp modes.
   u32 bg_control = read_ioreg(REG_BGxCNT(layer));
@@ -643,6 +679,7 @@ static inline __attribute__((always_inline)) void render_scanline_text_body(u32 
     else
       render_scanline_text_fast<stype, rdtype, isbase, false>(
         layer, start, end, scanline, paltbl);
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
   }
 }
 
@@ -668,6 +705,10 @@ XT_HOT void render_scanline_text<u16, FULLCOLOR, false>(u32 layer,
 {
   render_scanline_text_body<u16, FULLCOLOR, false>(layer, start, end, scanline, paltbl);
 }
+#else /* GBSP_BACKEND_VARIANT */
+  }
+}
+#endif /* GBSP_BACKEND_VARIANT */
 
 static inline u8 lookup_pix_8bpp(
   u32 px, u32 py, const u8 *tile_base, const u8 *map_base, u32 map_size
@@ -724,6 +765,7 @@ typedef void (*affine_render_function) (
 // Affine background rendering logic.
 // wrap extends the background infinitely, otherwise transparent/backdrop fill
 // rotate indicates if there's any rotation (optimized version for no-rotation)
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 // mosaic applies to horizontal mosaic (vertical is adjusted via affine ref)
 /* Mario Kart's road is one 195-byte instantiation of this, and on the board
    of 2026-10-10 it was 14.2% of core 1 -- fetched from flash, through the same
@@ -736,6 +778,13 @@ template <typename dtype, rendtype rdtype,
           bool isbase, bool wrap, bool rotate, bool mosaic>
 GBA_C1_HOT static void render_affine_background(
   u32 layer, u32 start, u32 cnt, const u8 *map_base,
+#else /* GBSP_BACKEND_VARIANT */
+// mosaic applies to horizontal mosaic (vertical is adjusted via affine ref)
+template <typename dtype, rendtype rdtype,
+          bool isbase, bool wrap, bool rotate, bool mosaic>
+static inline void render_affine_background(
+  u32 layer, u32 start, u32 cnt, const u8 *map_base,
+#endif /* GBSP_BACKEND_VARIANT */
   u32 map_size, const u8 *tile_base, void *dst_ptr_raw,
   const u16* pal) {
 
@@ -746,10 +795,17 @@ GBA_C1_HOT static void render_affine_background(
 
   s32 dx = (s16)read_ioreg(REG_BGxPA(layer));
   s32 dy = (s16)read_ioreg(REG_BGxPC(layer));
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 
   s32 source_x = r_affine_x[layer - 2] + (start * dx);
   s32 source_y = r_affine_y[layer - 2] + (start * dy);
 
+#else /* GBSP_BACKEND_VARIANT */
+
+  s32 source_x = r_affine_x[layer - 2] + (start * dx);
+  s32 source_y = r_affine_y[layer - 2] + (start * dy);
+
+#endif /* GBSP_BACKEND_VARIANT */
   // Maps are squared, four sizes available (128x128 to 1024x1024)
   u32 width_height = 128 << map_size;
 
@@ -758,28 +814,61 @@ GBA_C1_HOT static void render_affine_background(
 
   if (wrap) {
     // In wrap mode the entire space is covered, since it "wraps" at the edges
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+    u8 pval = 0;
+    u32 mctr = 0;
+    if (rotate) {
+#else /* GBSP_BACKEND_VARIANT */
     u8 pval = 0;
     if (rotate) {
+#endif /* GBSP_BACKEND_VARIANT */
       for (u32 i = 0; cnt; i++, cnt--) {
         u32 pix_x = (u32)(source_x >> 8) & (width_height-1);
         u32 pix_y = (u32)(source_y >> 8) & (width_height-1);
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+        // Lookup pixel and draw it (only every Nth if mosaic is on).  The
+        // counter form avoids a divl per pixel: mosh is loop-invariant but
+        // runtime-valued, so gcc/clang do not strength-reduce 'i % mosh'
+        // into a multiply-by-magic-constant sequence.  When mosaic == false
+        // the counter machinery is dead-code-eliminated at compile time.
+        if (!mosaic || !mctr) {
+          pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
+          mctr = mosh;
+        }
+        rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
+        if (mosaic) mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
 
         // Lookup pixel and draw it (only every Nth if mosaic is on)
         if (!mosaic || !(i % mosh))
           pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
         rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
 
+#endif /* GBSP_BACKEND_VARIANT */
         source_x += dx; source_y += dy;  // Move to the next pixel
       }
     } else {
       // Y coordinate stays contant across the walk.
       const u32 pix_y = (u32)(source_y >> 8) & (width_height-1);
       for (u32 i = 0; cnt; i++, cnt--) {
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+        u32 pix_x = (u32)(source_x >> 8) & (width_height-1);
+        if (!mosaic || !mctr) {
+          pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
+          mctr = mosh;
+        }
+        rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
+        if (mosaic) mctr--;
+        source_x += dx;  // Only moving in the X direction.
+#else /* GBSP_BACKEND_VARIANT */
         u32 pix_x = (u32)(source_x >> 8) & (width_height-1);
         if (!mosaic || !(i % mosh))
           pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
         rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
         source_x += dx;  // Only moving in the X direction.
+#endif /* GBSP_BACKEND_VARIANT */
       }
     }
   } else {
@@ -804,19 +893,36 @@ GBA_C1_HOT static void render_affine_background(
       }
 
       // Draw background pixels by looking them up in the map
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      u8 pval = 0;
+      u32 mctr = 0;
+      for (u32 i = 0; cnt; i++, cnt--) {
+#else /* GBSP_BACKEND_VARIANT */
       u8 pval = 0;
       for (u32 i = 0; cnt; i++, cnt--) {
+#endif /* GBSP_BACKEND_VARIANT */
         u32 pix_x = (u32)(source_x >> 8), pix_y = (u32)(source_y >> 8);
 
         // Check if we run out of background pixels, stop drawing.
         if (pix_x >= width_height || pix_y >= width_height)
           break;
 
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+        // Lookup pixel and draw it.
+        if (!mosaic || !mctr) {
+          pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
+          mctr = mosh;
+        }
+        rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
+        if (mosaic) mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
         // Lookup pixel and draw it.
         if (!mosaic || !(i % mosh))
           pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
         rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
 
+#endif /* GBSP_BACKEND_VARIANT */
         // Move to the next pixel, update coords accordingly
         source_x += dx; source_y += dy;
       }
@@ -838,16 +944,33 @@ GBA_C1_HOT static void render_affine_background(
           source_x += dx;
           cnt--;
         }
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+        // Draw actual background
+        u32 mctr = 0;
+        for (u32 i = 0; cnt; i++, cnt--) {
+#else /* GBSP_BACKEND_VARIANT */
         // Draw actual background
         for (u32 i = 0; cnt; i++, cnt--) {
+#endif /* GBSP_BACKEND_VARIANT */
           u32 pix_x = (u32)(source_x >> 8);
           if (pix_x >= width_height)
             break;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+          if (!mosaic || !mctr) {
+            pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
+            mctr = mosh;
+          }
+          rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
+          if (mosaic) mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
 
           if (!mosaic || !(i % mosh))
             pval = lookup_pix_8bpp(pix_x, pix_y, tile_base, map_base, map_size);
           rend_pix_8bpp<dtype, rdtype, isbase>(dst_ptr++, pval, bg_comb, px_comb, pal);
 
+#endif /* GBSP_BACKEND_VARIANT */
           source_x += dx;
         }
       }
@@ -947,10 +1070,17 @@ static inline void render_scanline_bitmap(
   u32 start, u32 end, void *scanline, const u16 * palptr
 ) {
   s32 dx = (s16)read_ioreg(REG_BG2PA);
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
   s32 dy = (s16)read_ioreg(REG_BG2PC);
   s32 source_x = r_affine_x[0] + (start * dx); // Always BG2
   s32 source_y = r_affine_y[0] + (start * dy);
 
+#else /* GBSP_BACKEND_VARIANT */
+  s32 dy = (s16)read_ioreg(REG_BG2PC);
+  s32 source_x = r_affine_x[0] + (start * dx); // Always BG2
+  s32 source_y = r_affine_y[0] + (start * dy);
+
+#endif /* GBSP_BACKEND_VARIANT */
   // Premature abort render optimization if bitmap out of Y coordinate.
   if ((rdmode != ROTATED) && ((u32)(source_y >> 8)) >= height)
     return;
@@ -977,6 +1107,19 @@ static inline void render_scanline_bitmap(
     u32 pixel_x = (u32)(source_x >> 8);
     u32 pixcnt = MIN(end - start, width - pixel_x);
     pixfmt *valptr = &src_ptr[pixel_x + (pixel_y * width)];
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+    pixfmt val = 0;
+    u32 mctr = 0;
+    for (u32 i = 0; pixcnt; i++, pixcnt--, valptr++) {
+      // Pretty much pixel copier (counter-based mosaic: see render_affine_background)
+      if (!mosaic || !mctr) {
+        val = sizeof(pixfmt) == 2 ? eswap16(*valptr) : *valptr;
+        mctr = mosh;
+      }
+      bitmap_pixel_write<rdtype, dsttype, mode, pixfmt>(dst_ptr++, val, palptr, px_attr);
+      if (mosaic) mctr--;
+    }
+#else /* GBSP_BACKEND_VARIANT */
     pixfmt val = 0;
     for (u32 i = 0; pixcnt; i++, pixcnt--, valptr++) {
       // Pretty much pixel copier
@@ -984,6 +1127,7 @@ static inline void render_scanline_bitmap(
         val = sizeof(pixfmt) == 2 ? eswap16(*valptr) : *valptr;
       bitmap_pixel_write<rdtype, dsttype, mode, pixfmt>(dst_ptr++, val, palptr, px_attr);
     }
+#endif /* GBSP_BACKEND_VARIANT */
   }
   else if (rdmode == SCALED) {
     // Similarly to above, but now we need to sample pixels instead.
@@ -1000,19 +1144,40 @@ static inline void render_scanline_bitmap(
     }
 
     u32 cnt = end - start;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+    pixfmt val = 0;
+    u32 mctr = 0;
+    for (u32 i = 0; cnt; i++, cnt--) {
+#else /* GBSP_BACKEND_VARIANT */
     pixfmt val = 0;
     for (u32 i = 0; cnt; i++, cnt--) {
+#endif /* GBSP_BACKEND_VARIANT */
       u32 pixel_x = (u32)(source_x >> 8);
       if (pixel_x >= width)
         break;  // We reached the end of the bitmap
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+      if (!mosaic || !mctr) {
+        pixfmt *valptr = &src_ptr[pixel_x + (pixel_y * width)];
+        val = sizeof(pixfmt) == 2 ? eswap16(*valptr) : *valptr;
+        mctr = mosh;
+      }
+#else /* GBSP_BACKEND_VARIANT */
 
       if (!mosaic || !(i % mosh)) {
         pixfmt *valptr = &src_ptr[pixel_x + (pixel_y * width)];
         val = sizeof(pixfmt) == 2 ? eswap16(*valptr) : *valptr;
       }
+#endif /* GBSP_BACKEND_VARIANT */
 
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      bitmap_pixel_write<rdtype, dsttype, mode, pixfmt>(dst_ptr++, val, palptr, px_attr);
+      if (mosaic) mctr--;
+      source_x += dx;
+#else /* GBSP_BACKEND_VARIANT */
       bitmap_pixel_write<rdtype, dsttype, mode, pixfmt>(dst_ptr++, val, palptr, px_attr);
       source_x += dx;
+#endif /* GBSP_BACKEND_VARIANT */
     }
   } else {
     // Look for the first pixel to be drawn.
@@ -1025,22 +1190,51 @@ static inline void render_scanline_bitmap(
       source_x += dx;  source_y += dy;
     }
 
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+    pixfmt val = 0;
+    u32 mctr = 0;
+    for (u32 i = 0; start < end; start++, i++) {
+      u32 pixel_x = (u32)(source_x >> 8), pixel_y = (u32)(source_y >> 8);
+#else /* GBSP_BACKEND_VARIANT */
     pixfmt val = 0;
     for (u32 i = 0; start < end; start++) {
       u32 pixel_x = (u32)(source_x >> 8), pixel_y = (u32)(source_y >> 8);
+#endif /* GBSP_BACKEND_VARIANT */
 
       // Check if we run out of background pixels, stop drawing.
       if (pixel_x >= width || pixel_y >= height)
         break;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+      // Lookup pixel and draw it.  Counter-based mosaic (see
+      // render_affine_background).  Before this fix the loop counter
+      // 'i' was declared but never incremented; gcc constant-folded
+      // 'i % mosh' to !0 and the mosaic skip never triggered, so the
+      // rotated-bitmap mode-3/4/5 paths sampled every pixel instead of
+      // every Nth.  Matches the SCALED-bitmap and affine-object paths,
+      // which both honor BG2 horizontal mosaic correctly.
+      if (!mosaic || !mctr) {
+        pixfmt *valptr = &src_ptr[pixel_x + (pixel_y * width)];
+        val = sizeof(pixfmt) == 2 ? eswap16(*valptr) : *valptr;
+        mctr = mosh;
+      }
+#else /* GBSP_BACKEND_VARIANT */
 
       // Lookup pixel and draw it.
       if (!mosaic || !(i % mosh)) {
         pixfmt *valptr = &src_ptr[pixel_x + (pixel_y * width)];
         val = sizeof(pixfmt) == 2 ? eswap16(*valptr) : *valptr;
       }
+#endif /* GBSP_BACKEND_VARIANT */
 
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      bitmap_pixel_write<rdtype, dsttype, mode, pixfmt>(dst_ptr++, val, palptr, px_attr);
+      if (mosaic) mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
       bitmap_pixel_write<rdtype, dsttype, mode, pixfmt>(dst_ptr++, val, palptr, px_attr);
 
+#endif /* GBSP_BACKEND_VARIANT */
       // Move to the next pixel, update coords accordingly
       source_x += dx;
       source_y += dy;
@@ -1055,6 +1249,20 @@ static const u8 obj_dim_table[3][4][2] = {
   { {16, 8}, {32, 8}, {32, 16}, {64, 32} },
   { {8, 16}, {8, 32}, {16, 32}, {32, 64} }
 };
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+#if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S31)
+#include "esp_attr.h"
+EXT_RAM_BSS_ATTR static u8 obj_priority_list[5][160][128];
+EXT_RAM_BSS_ATTR static u8 obj_priority_count[5][160];
+EXT_RAM_BSS_ATTR static u8 obj_alpha_count[160];
+#else
+static u8 obj_priority_list[5][160][128];
+static u8 obj_priority_count[5][160];
+static u8 obj_alpha_count[160];
+#endif
+
+#elif defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 
 #if defined(XTENSA_ARCH) && defined(ESP_PLATFORM)
 /* 100 KB: PSRAM, the dynarec needs the internal RAM (IWRAM, IRAM code) */
@@ -1065,6 +1273,13 @@ static u8 obj_priority_list[5][160][128];
 static u8 obj_priority_count[5][160];
 static u8 obj_alpha_count[160];
 
+#else /* GBSP_BACKEND_VARIANT */
+
+static u8 obj_priority_list[5][160][128];
+static u8 obj_priority_count[5][160];
+static u8 obj_alpha_count[160];
+
+#endif /* GBSP_BACKEND_VARIANT */
 typedef struct {
   s32 obj_x, obj_y;
   s32 obj_w, obj_h;
@@ -1264,10 +1479,19 @@ static void render_object_mosaic(
 
   u32 px_attr = px_comb | palette | 0x100;  // Combine flags + high palette bit
 
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+  u8 pval = 0;
+  u32 mctr = 0;
+  for (u32 i = 0; i < cnt; i++, offx++, dst_ptr++) {
+    // Counter-based mosaic (see render_affine_background for rationale).
+    if (!mctr) {
+      // Load tile pixel color.
+#else /* GBSP_BACKEND_VARIANT */
   u8 pval = 0;
   for (u32 i = 0; i < cnt; i++, offx++, dst_ptr++) {
     if (!(i % mosh)) {
       // Load tile pixel color.
+#endif /* GBSP_BACKEND_VARIANT */
       u32 tile_offset = base_tile_offset + (offx / 8) * tile_size_off;
       const u8* tile_ptr = &vram[0x10000 + (tile_offset & 0x7FFF)];
 
@@ -1282,9 +1506,17 @@ static void render_object_mosaic(
           pval = (tile_ptr[(7 - offx % 8) >> 1] >> (((offx & 1) ^ 1) * 4)) & 0xF;
         else
           pval = (tile_ptr[(offx % 8) >> 1] >> ((offx & 1) * 4)) & 0xF;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      }
+      mctr = mosh;
+    }
+    mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
       }
     }
 
+#endif /* GBSP_BACKEND_VARIANT */
     // Write the pixel value as required
     const u16 *subpal = &pal[palette];
     if (pval) {
@@ -1372,17 +1604,31 @@ static void render_affine_object(
   }
 
   // Draw sprite pixels by looking them up first. Lookup address is tricky!
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+  u8 pixval = 0;
+  u32 mctr = 0;
+  for (u32 i = 0; i < cnt; i++) {
+#else /* GBSP_BACKEND_VARIANT */
   u8 pixval = 0;
   for (u32 i = 0; i < cnt; i++) {
+#endif /* GBSP_BACKEND_VARIANT */
     u32 pixel_x = (u32)(source_x >> 8), pixel_y = (u32)(source_y >> 8);
 
     // Check if we run out of the sprite, then we can safely abort.
     if (pixel_x >= obj_dimw || pixel_y >= obj_dimh)
       return;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+    // For mosaic, we "remember" the last looked up pixel.  Counter form
+    // avoids a per-pixel divl (see render_affine_background).
+    if (!mosaic || !mctr) {
+      // Lookup pixel and draw it.
+#else /* GBSP_BACKEND_VARIANT */
 
     // For mosaic, we "remember" the last looked up pixel.
     if (!mosaic || !(i % mosh)) {
       // Lookup pixel and draw it.
+#endif /* GBSP_BACKEND_VARIANT */
       if (is8bpp) {
         // We lookup the byte directly and render it.
         const u32 tile_off =
@@ -1403,9 +1649,17 @@ static void render_affine_object(
 
         u8 pixpair = vram[0x10000 + (tile_off & 0x7FFF)]; // Read 2 pixels @4bpp
         pixval = ((pixel_x & 1) ? pixpair >> 4 : pixpair & 0xF);
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      }
+      mctr = mosh;
+    }
+    if (mosaic) mctr--;
+
+#else /* GBSP_BACKEND_VARIANT */
       }
     }
 
+#endif /* GBSP_BACKEND_VARIANT */
     // Render the pixel value
     if (pixval) {
       if (rdtype == FULLCOLOR)
@@ -1454,9 +1708,15 @@ inline static void render_sprite(
   u16 pal = (is8bpp ? 0 : ((obji->attr2 >> 8) & 0xF0));
 
   if (is_affine) {
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
     u32 pnum = (obji->attr1 >> 9) & 0x1f;
     const t_affp *affp_base = (t_affp*)render_oam;
     const t_affp *affp = &affp_base[pnum];
+#else /* GBSP_BACKEND_VARIANT */
+    u32 pnum = (obji->attr1 >> 9) & 0x1f;
+    const t_affp *affp_base = (t_affp*)render_oam;
+    const t_affp *affp = &affp_base[pnum];
+#endif /* GBSP_BACKEND_VARIANT */
 
     if (affp->dy == 0)     // No rotation happening (just scale)
       render_affine_object<stype, rdtype, mosaic, is8bpp, false>(
@@ -1533,9 +1793,15 @@ void render_scanline_objs(
   // Render all the visible objects for this priority (back to front)
   for (objn = objcnt-1; objn >= 0; objn--) {
     // Objects in the list are pre-filtered and sorted in the appropriate order
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
     u32 objoff = objlist[objn];
     const t_oam *oamentry = &((t_oam*)render_oam)[objoff];
 
+#else /* GBSP_BACKEND_VARIANT */
+    u32 objoff = objlist[objn];
+    const t_oam *oamentry = &((t_oam*)render_oam)[objoff];
+
+#endif /* GBSP_BACKEND_VARIANT */
     u16 obj_attr0 = eswap16(oamentry->attr0);
     u16 obj_attr1 = eswap16(oamentry->attr1);
     u16 obj_shape = obj_attr0 >> 14;
@@ -1612,13 +1878,25 @@ void render_scanline_objs(
 // Goes through the object list in the OAM (from #127 to #0) and adds objects
 // into a sorted list by priority for the current row.
 // Invisible objects are discarded. ST-objects are flagged. Cycle counting is
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 // performed to discard excessive objects (to match HW capabilities).
 GBA_C1_HOT static void order_obj(u32 video_mode)   /* 1.6% of core 1, 519 B */
 {
+#else /* GBSP_BACKEND_VARIANT */
+// performed to discard excessive objects (to match HW capabilities).
+static void order_obj(u32 video_mode)
+{
+#endif /* GBSP_BACKEND_VARIANT */
   u32 obj_num;
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
   u32 row;
   t_oam *oam_base = (t_oam*)render_oam;
   u16 rend_cycles[160];
+#else /* GBSP_BACKEND_VARIANT */
+  u32 row;
+  t_oam *oam_base = (t_oam*)render_oam;
+  u16 rend_cycles[160];
+#endif /* GBSP_BACKEND_VARIANT */
 
   bool hblank_free = read_ioreg(REG_DISPCNT) & 0x20;
   u16 max_rend_cycles = !sprite_limit ? REND_CYC_MAX :
@@ -1727,8 +2005,27 @@ static void order_layers(u32 layer_flags, u32 vcnt)
 {
   bool obj_enabled = (layer_flags & 0x10);
   s32 priority;
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+
+  // Pre-fetch the 4 layer priorities once instead of reading io_registers
+  // four times per priority (16 reads -> 4 reads per scanline).  The
+  // compiler can't CSE the read across the outer loop because io_registers
+  // is global and could in principle be modified by JIT-translated code
+  // between iterations; that doesn't actually happen here (we are inside
+  // update_scanline which runs to completion before returning to the JIT),
+  // but stating it explicitly costs nothing.
+  const u32 layer_prio[4] = {
+    (u32)(read_ioreg(REG_BGxCNT(0)) & 0x03),
+    (u32)(read_ioreg(REG_BGxCNT(1)) & 0x03),
+    (u32)(read_ioreg(REG_BGxCNT(2)) & 0x03),
+    (u32)(read_ioreg(REG_BGxCNT(3)) & 0x03),
+  };
 
   layer_count = 0;
+#else /* GBSP_BACKEND_VARIANT */
+
+  layer_count = 0;
+#endif /* GBSP_BACKEND_VARIANT */
 
   for(priority = 3; priority >= 0; priority--)
   {
@@ -1737,9 +2034,15 @@ static void order_layers(u32 layer_flags, u32 vcnt)
 
     for(lnum = 3; lnum >= 0; lnum--)
     {
+#if defined(RISCV_ARCH) /* GBSP_BACKEND_VARIANT */
+      if(((layer_flags >> lnum) & 1) &&
+         (layer_prio[lnum] == (u32)priority))
+      {
+#else /* GBSP_BACKEND_VARIANT */
       if(((layer_flags >> lnum) & 1) &&
          ((read_ioreg(REG_BGxCNT(lnum)) & 0x03) == priority))
       {
+#endif /* GBSP_BACKEND_VARIANT */
         layer_order[layer_count++] = lnum;
       }
     }
@@ -2018,10 +2321,16 @@ void tile_render_layers(u32 start, u32 end, dsttype *dst_ptr, u32 enabled_layers
 // buffer (used for darken/brighten effects at later passes) or COLOR32,
 // which similarly uses an indexed color for rendering but recording one
 // color for the background and another one for the object layer.
+#if defined(XTENSA_ARCH) /* GBSP_BACKEND_VARIANT */
 
 /* 12.4% of core 1 on 2026-10-10, 2.2 KB, in flash: IRAM for the same reason */
 GBA_C1_HOT static void render_w_effects(
   u32 start, u32 end, u16* scanline, u32 enable_flags,
+#else /* GBSP_BACKEND_VARIANT */
+
+static void render_w_effects(
+  u32 start, u32 end, u16* scanline, u32 enable_flags,
+#endif /* GBSP_BACKEND_VARIANT */
   const layer_render_struct *renderers
 ) {
   bool effects_enabled = enable_flags & 0x20;   // Window bit for effects.
@@ -2387,13 +2696,14 @@ static const u8 active_layers[] = {
   0,
 };
 
+
 #ifdef GBAPROF
 extern "C" { int64_t gbaprof_render_us, gbaprof_wait_us; u32 gbaprof_lag159, gbaprof_syncs, gbaprof_lag80, gbaprof_wakes; }
 /* wait by cause: 1/2 CPU VRAM BG/OBJ, 3/4 DMA VRAM BG/OBJ, 5 OAM, 6 palette, 7 frame end */
 extern "C" { u32 gbsp_sync_src; int64_t gbaprof_wait_by[8]; }   /* scanline rendering time, read by gbsp/main/main.c */
 #endif
 
-#ifdef RETRO_GO
+#ifdef GPSP_VIDEO_SNAPSHOTS
 /* draws one line from its snapshot (core 1 on the board, inline on the PC) */
 static void render_line(u32 vcount, const rline_t *ls)
 {
@@ -2438,10 +2748,10 @@ static u8 rq_line[256];
 
 static inline void render_next(void)
 {
-  u32 line = rq_line[gbsp_rd & 255];
+  u32 rd = __atomic_load_n(&gbsp_rd, __ATOMIC_RELAXED);
+  u32 line = rq_line[rd & 255];
   render_line(line, &rlines[line]);
-  __sync_synchronize();
-  gbsp_rd++;
+  __atomic_store_n(&gbsp_rd, rd + 1, __ATOMIC_RELEASE);
 }
 
 #ifdef ESP_PLATFORM
@@ -2459,7 +2769,7 @@ static void render_task(void *arg)
 #ifdef GBAPROF
     gbaprof_wakes++;
 #endif
-    while (gbsp_rd != gbsp_rq)
+    while (__atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE) != __atomic_load_n(&gbsp_rq, __ATOMIC_ACQUIRE))
     {
       __sync_synchronize();
       render_next();
@@ -2478,32 +2788,32 @@ static void render_task(void *arg)
 extern "C" { extern u32 gbsp_opt_rint; }   /* the frontend's card file */
 #endif
 
-extern "C" void gbsp_render_start(void)
+extern "C" bool gbsp_render_configure(bool core1)
 {
-  /* The per-pixel palette and the OAM copy are 6 KB that core 1 reads over and
-     over. They are small enough to sit in the 64 KB data cache either way, so
-     internal RAM should buy nothing -- rint=1 is there to settle that rather
-     than to assume it. rlines (19 KB) stays in PSRAM: it is read 120 bytes
-     sequentially per line, two cache lines, and the internal RAM it would take
-     is wanted for code. */
-  u32 small_caps = MALLOC_CAP_SPIRAM;
-#ifdef GBAPROF
-  if (gbsp_opt_rint)
-    small_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-#endif
+  render_vram = live_vram;
+  if (!core1) return false;
+#if !CONFIG_FREERTOS_UNICORE
   rlines = (rline_t *)heap_caps_malloc(160 * sizeof(rline_t), MALLOC_CAP_SPIRAM);
-  r_oam = (u16 (*)[512])heap_caps_malloc(2 * sizeof(oam_ram), small_caps);
-  if (!r_pal)
-    r_pal = (u16 (*)[512])heap_caps_malloc(R_PAL_N * 512 * sizeof(u16), small_caps);
-  if (!r_pal && (r_pal = (u16 (*)[512])heap_caps_malloc(4 * 512 * sizeof(u16), small_caps)))
-    gbsp_pal_ring = 4;   /* no room for the ring: the 4 snapshots of before */
-  if (!rlines || !r_oam || !r_pal)
-    abort();
-  /* above retro-go's display task (6) on core 1, so core 0 rarely waits */
-  if (xTaskCreatePinnedToCore(render_task, "gba_render", 6144, NULL, GBSP_RENDER_PRIO, &rtask, 1) == pdPASS)
+  r_oam = (u16 (*)[512])heap_caps_malloc(2 * sizeof(oam_ram), MALLOC_CAP_SPIRAM);
+  r_pal = (u16 (*)[512])heap_caps_malloc(R_PAL_N * 512 * sizeof(u16), MALLOC_CAP_SPIRAM);
+  if (!r_pal && (r_pal = (u16 (*)[512])heap_caps_malloc(4 * 512 * sizeof(u16), MALLOC_CAP_SPIRAM)))
+    gbsp_pal_ring = 4;
+  gbsp_rvram = (u8 *)heap_caps_malloc(96 * 1024, MALLOC_CAP_SPIRAM);
+  if (rlines && r_oam && r_pal && gbsp_rvram &&
+      xTaskCreatePinnedToCore(render_task, "gba_render", 6144, NULL, GBSP_RENDER_PRIO, &rtask, 1) == pdPASS) {
+    render_vram = gbsp_rvram;
     gbsp_render_core1 = 1;
+    gbsp_render_invalidate();
+    return true;
+  }
+  heap_caps_free(rlines); rlines = NULL;
+  heap_caps_free(r_oam); r_oam = NULL;
+  heap_caps_free(r_pal); r_pal = NULL;
+  heap_caps_free(gbsp_rvram); gbsp_rvram = NULL;
+#endif
+  RG_LOGW("video: Core 1 renderer unavailable; using Sync");
+  return false;
 }
-
 #ifdef GBAPROF
 #include "esp_cpu.h"
 extern "C" { u32 gbaprof_notify_cycles, gbaprof_notifies; }
@@ -2516,7 +2826,7 @@ extern "C" { u32 gbaprof_notify_cycles, gbaprof_notifies; }
 /* core 0: wait until core 1 has drawn every queued line */
 extern "C" void gbsp_render_sync(void)
 {
-  if (gbsp_rd == gbsp_rq)
+  if (__atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE) == __atomic_load_n(&gbsp_rq, __ATOMIC_ACQUIRE))
     return;
 #ifdef GBAPROF
   const int64_t t0 = rg_system_timer();
@@ -2525,7 +2835,7 @@ extern "C" void gbsp_render_sync(void)
   gbaprof_syncs++;
 #endif
   xTaskNotifyGive(rtask);
-  while (gbsp_rd != gbsp_rq)
+  while (__atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE) != __atomic_load_n(&gbsp_rq, __ATOMIC_ACQUIRE))
     ;
   __sync_synchronize();
 #ifdef GBAPROF
@@ -2560,9 +2870,9 @@ static void line_ready(u32 vcount)
     render_line(vcount, &rlines[vcount]);
     return;
   }
-  rq_line[gbsp_rq & 255] = vcount;
-  __sync_synchronize();
-  gbsp_rq++;
+  u32 rq = __atomic_load_n(&gbsp_rq, __ATOMIC_RELAXED);
+  rq_line[rq & 255] = vcount;
+  __atomic_store_n(&gbsp_rq, rq + 1, __ATOMIC_RELEASE);
 #ifdef GBAPROF
   if (vcount == 159)
     gbaprof_lag159 += gbsp_rq - gbsp_rd;
@@ -2606,7 +2916,7 @@ extern "C" void gbsp_render_sync(void)
   if (!init) { init = 1; if (getenv("SYNCSTAT")) atexit(syncstat_dump); }
   if (gbsp_rd != gbsp_rq) syncstat[gbsp_sync_region & 3][live_ioreg(REG_VCOUNT) % 232]++;
   gbsp_sync_region = 3;
-  while (gbsp_rd != gbsp_rq)
+  while (__atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE) != __atomic_load_n(&gbsp_rq, __ATOMIC_ACQUIRE))
     render_next();
 }
 static void line_ready(u32 vcount)
@@ -2626,22 +2936,10 @@ extern "C" void gbsp_render_wait(void)
   gbsp_render_sync();
 }
 
-#ifdef RETRO_GO
+#ifdef GPSP_VIDEO_SNAPSHOTS
 extern "C" void gbsp_display_poll(void);
 #endif
 #ifdef GBSP_RVRAM
-extern "C" void gbsp_rvram_alloc(void)
-{
-  gbsp_rvram = (u8 *)heap_caps_malloc(1024 * 96, MALLOC_CAP_SPIRAM);
-  if (!gbsp_rvram)
-    abort();
-  gbsp_vram_mark_all();
-  /* the palette snapshots too, before the ROM cache takes the rest of PSRAM:
-     claimed in gbsp_render_start, the 32 KB ring did not fit once the play
-     build's ROM cache had grown to 4 MB (NFS, Doom: abort at load) */
-  if (!r_pal)
-    r_pal = (u16 (*)[512])heap_caps_malloc(R_PAL_N * 512 * sizeof(u16), MALLOC_CAP_SPIRAM);
-}
 extern "C" void gbsp_vram_mark_all(void)
 {
   gbsp_vram_dirty[0] = gbsp_vram_dirty[1] = gbsp_vram_dirty[2] = 0xFFFFFFFF;
@@ -2685,7 +2983,7 @@ static void gbsp_vram_flush(u16 dispcnt)
 #endif
     return;                 /* only back-frame pages written: nothing to wait for */
   }
-  if (gbsp_rq != gbsp_rd)
+  if (__atomic_load_n(&gbsp_rq, __ATOMIC_ACQUIRE) != __atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE))
   {
 #ifdef GBAPROF
     gbsp_sync_src = 3;
@@ -2710,15 +3008,15 @@ static void gbsp_vram_flush(u16 dispcnt)
 }
 #endif
 
-XT_HOT void update_scanline(void)
+void update_scanline(void)
 {
   u16 dispcnt = live_ioreg(REG_DISPCNT);
   u32 vcount = live_ioreg(REG_VCOUNT);
 #ifdef GBSP_RVRAM
-  if (gbsp_vram_dirty_any && vcount < 160)
+  if (gbsp_render_core1 && gbsp_vram_dirty_any && vcount < 160)
     gbsp_vram_flush(dispcnt);
 #endif
-#ifdef RETRO_GO
+#ifdef GPSP_VIDEO_SNAPSHOTS
   if ((vcount & 31) == 31)
     gbsp_display_poll();   /* a frame finished while the display was busy */
 #endif
@@ -2727,6 +3025,19 @@ XT_HOT void update_scanline(void)
   if(skip_next_frame)
     return;
 
+  if (vcount >= 160) return;
+  if (!gbsp_render_core1) {
+    render_io = io_registers;
+    render_oam = oam_ram;
+    render_pal = live_pal;
+    r_affine_x[0] = affine_reference_x[0]; r_affine_x[1] = affine_reference_x[1];
+    r_affine_y[0] = affine_reference_y[0]; r_affine_y[1] = affine_reference_y[1];
+    if (reg[OAM_UPDATED]) { order_obj(video_mode); reg[OAM_UPDATED] = 0; }
+    order_layers((dispcnt >> 8) & active_layers[video_mode], vcount);
+    u16 *screen_offset = get_screen_pixels() + vcount * get_screen_pitch();
+    if (dispcnt & 0x80) memset(screen_offset, 0xff, 240 * sizeof(u16));
+    else render_scanline_window(screen_offset);
+  } else {
   rline_t *ls = &rlines[vcount];
   memcpy(ls->io, io_registers, sizeof(ls->io));
   ls->ax[0] = affine_reference_x[0]; ls->ax[1] = affine_reference_x[1];
@@ -2735,7 +3046,7 @@ XT_HOT void update_scanline(void)
   if (ls->oam)
   {
     u32 nb = r_oam_cur ^ 1;
-    if ((s32)(r_oam_last[nb] - gbsp_rd) >= 0)   /* a queued line still reads it */
+    if ((s32)(r_oam_last[nb] - __atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE)) >= 0)   /* a queued line still reads it */
     {
 #ifdef GBAPROF
       gbsp_sync_src = 5;
@@ -2750,7 +3061,7 @@ XT_HOT void update_scanline(void)
   if (gbsp_pal_dirty)
   {
     u32 nb = (r_pal_cur + 1) % gbsp_pal_ring;
-    if ((s32)(r_pal_last[nb] - gbsp_rd) >= 0)
+    if ((s32)(r_pal_last[nb] - __atomic_load_n(&gbsp_rd, __ATOMIC_ACQUIRE)) >= 0)
     {
 #ifdef GBAPROF
       gbsp_sync_src = 6;
@@ -2766,6 +3077,8 @@ XT_HOT void update_scanline(void)
   r_oam_last[r_oam_cur] = gbsp_rq;   /* this line's queue index */
   reg[OAM_UPDATED] = 0;
   line_ready(vcount);
+
+  }
 
   // Mode 0 does not use any affine params at all.
   if (video_mode) {
@@ -2793,66 +3106,28 @@ XT_HOT void update_scanline(void)
     }
   }
 }
-#else
-void update_scanline(void)
+#endif /* GPSP_VIDEO_SNAPSHOTS */
+
+#if !RG_BUILD_RELEASE
+extern "C" int gbsp_render_stack_free(void)
 {
-  u32 pitch = get_screen_pitch();
-  u16 dispcnt = read_ioreg(REG_DISPCNT);
-  u32 vcount = read_ioreg(REG_VCOUNT);
-  u16 *screen_offset = get_screen_pixels() + (vcount * pitch);
-  u32 video_mode = dispcnt & 0x07;
-
-  if(skip_next_frame)
-    return;
-#ifdef GBAPROF
-  const int64_t gbaprof_t0 = rg_system_timer();
+#if defined(GPSP_VIDEO_SNAPSHOTS) && defined(ESP_PLATFORM)
+  if (gbsp_render_core1 && rtask)
+    return (int)(uxTaskGetStackHighWaterMark(rtask) * sizeof(StackType_t));
 #endif
-
-  // If OAM has been modified since the last scanline has been updated then
-  // reorder and reprofile the OBJ lists.
-  if(reg[OAM_UPDATED])
-  {
-    order_obj(video_mode);
-    reg[OAM_UPDATED] = 0;
-  }
-
-  order_layers((dispcnt >> 8) & active_layers[video_mode], vcount);
-
-  // If the screen is in in forced blank draw pure white.
-  if(dispcnt & 0x80)
-    memset(screen_offset, 0xff, 240*sizeof(u16));
-  else
-    render_scanline_window(screen_offset);
-
-  // Mode 0 does not use any affine params at all.
-  if (video_mode) {
-    // Account for vertical mosaic effect, by correcting affine references.
-    const u32 bgmosv = ((read_ioreg(REG_MOSAIC) >> 4) & 0xF) + 1;
-
-    if (read_ioreg(REG_BG2CNT) & 0x40) {   // Mosaic enabled for this BG
-      if ((vcount % bgmosv) == bgmosv-1) { // Correct after the last line
-        affine_reference_x[0] += (s16)read_ioreg(REG_BG2PB) * bgmosv;
-        affine_reference_y[0] += (s16)read_ioreg(REG_BG2PD) * bgmosv;
-      }
-    } else {
-      affine_reference_x[0] += (s16)read_ioreg(REG_BG2PB);
-      affine_reference_y[0] += (s16)read_ioreg(REG_BG2PD);
-    }
-
-    if (read_ioreg(REG_BG3CNT) & 0x40) {
-      if ((vcount % bgmosv) == bgmosv-1) {
-        affine_reference_x[1] += (s16)read_ioreg(REG_BG3PB) * bgmosv;
-        affine_reference_y[1] += (s16)read_ioreg(REG_BG3PD) * bgmosv;
-      }
-    } else {
-      affine_reference_x[1] += (s16)read_ioreg(REG_BG3PB);
-      affine_reference_y[1] += (s16)read_ioreg(REG_BG3PD);
-    }
-  }
-#ifdef GBAPROF
-  gbaprof_render_us += rg_system_timer() - gbaprof_t0;
-#endif
+  return -1;
 }
 #endif
 
+extern "C" void gbsp_video_set_framebuffer(uint16_t *pixels) { gba_screen_pixels = pixels; }
 
+extern "C" void gbsp_render_invalidate(void)
+{
+  gbsp_render_wait();
+  r_oam_valid = false;
+  reg[OAM_UPDATED] = 1;
+  for (unsigned i = 0; i < 512; i++)
+    live_pal[i] = convert_palette(eswap16(palette_ram[i]));
+  gbsp_pal_dirty = 1;
+  gbsp_vram_mark_all();
+}

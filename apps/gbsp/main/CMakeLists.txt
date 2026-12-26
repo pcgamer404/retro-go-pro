@@ -1,18 +1,20 @@
-set(COMPONENT_SRCS "main.c")
+include("${CMAKE_CURRENT_LIST_DIR}/../components/gbsp-libretro/core_selection.cmake")
+set(COMPONENT_SRCS "main.c" "rg_core_assets_generated.c")
 set(COMPONENT_ADD_INCLUDEDIRS ".")
 set(COMPONENT_REQUIRES retro-go gbsp-libretro)
-if(NOT "$ENV{GBAJIT}" STREQUAL "0")   # dynarec by default, GBAJIT=0: interpreter only
+if(GBSP_CORE STREQUAL "s3")
     list(APPEND COMPONENT_REQUIRES xjit)
 endif()
-set(COMPONENT_SRCS ${COMPONENT_SRCS} "rg_core_assets_generated.c")
 register_component()
-
-# HAVE_DYNAREC/XTENSA_ARCH/SMALL_TRANSLATION_CACHE must match gbsp-libretro:
-# gbsp_memory_t changes size with them.
-rg_setup_compile_options(
-    -O3
-)
-if(NOT "$ENV{GBAJIT}" STREQUAL "0")
+rg_setup_compile_options()
+if(GBSP_CORE STREQUAL "riscv")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE RISCV_ARCH)
+elseif(GBSP_CORE STREQUAL "s3")
+    rg_setup_compile_options(-O3)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE
         HAVE_DYNAREC XTENSA_ARCH SMALL_TRANSLATION_CACHE)
 endif()
+message(STATUS "gpSP backend: ${GBSP_CORE}")
+
+# Retro-Go log macros are compiled in this component, not in the platform library.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE RG_BUILD_RELEASE=$<BOOL:${RG_BUILD_RELEASE}>)

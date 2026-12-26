@@ -8,6 +8,7 @@
  * returns the instruction address to jump to (0: go on), with the cycles
  * left in reg[XT_CYC_SLOT]. Flags live in reg[REG_N_FLAG..REG_V_FLAG]. */
 
+#include "gpsp_log.h"
 #include <string.h>
 #include <stdio.h>
 #include "common.h"
@@ -441,7 +442,7 @@ static u32 (*xt_enter)(s32 cycles, u32 target, u32 *regs);
 
 void xt_emit_error(const char *what, int line)
 {
-  printf("xtensa emitter: %s (xtensa emit line %d)\n", what, line);
+  RG_LOGE("dynarec: Xtensa emitter: %s (line %d)", what, line);
 }
 
 #define XT_EXEC(p) ((u32)(uintptr_t)(p) + xt_exec_delta)
@@ -1060,7 +1061,7 @@ static void xt_check_smc_storm(void)
   if ((storm >= 3 || n > 20000) && !xt_give_up)
   {
     xt_give_up = 1;
-    printf("GBAJIT: code in RAM rewritten continuously (%u blocks/frame), using the interpreter\n", (unsigned)n);
+    RG_LOGW("dynarec: RAM code rewritten continuously (%u blocks/frame), using the interpreter", (unsigned)n);
   }
 }
 
