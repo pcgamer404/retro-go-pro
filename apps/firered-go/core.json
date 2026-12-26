@@ -1,0 +1,7 @@
+{
+  "id": "firered-go",
+  "title": "Pokemon FireRed",
+  "rom_extensions": ["gba"],
+  "rom_folder": "firered",
+  "launch_mode": "direct"
+}

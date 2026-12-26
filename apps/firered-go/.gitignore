@@ -1,0 +1,11 @@
+build/
+sdkconfig
+sdkconfig.old
+*.bin
+*.elf
+*.map
+*.o
+*.gba
+*.sav
+*.tmp
+out/
