@@ -6,12 +6,70 @@ For the full feature set, supported hardware list and general documentation, see
 
 ## What's New
 
-- **Faster SNES** (`snes-go`): performance improvements
-- **Faster Neo Geo Pocket** (`ngp-go`): performance improvements
-- **GBA dynarec:** `gbsp` now uses the dynamic recompiler from [pjcau/retro-go](https://github.com/pjcau/retro-go), for a big boost in GBA performance
+- **Neo Launcher UI** & unified **Ports** tab (`launch_mode: "direct"` ports launch immediately on `A`)
+- **Core Manager flash store reservations** for `gta2-go` (`[0x200000, 0x900000)`) and `fallout-go` (`[0x280000, 0x880000)`)
+- **Faster SNES** (`snes-go`), **Neo Geo Pocket** (`ngp-go`), and **GBA dynarec** (`gbsp`, from [pjcau/retro-go](https://github.com/pjcau/retro-go))
 - **Arcade support:** added `mame-go`, ported from [pjcau/retro-go](https://github.com/pjcau/retro-go)
 - **USB DAC audio option** for the [ESP32-S3-DevKitC-1 v1.1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html) (see [USB DAC Audio](#usb-dac-audio))
 - **[Retro-Go Assistant](https://github.com/pcgamer404/Retro-go-Assistant):** a Windows GUI for building, flashing and monitoring (see below)
+
+### New & Updated Apps
+
+<details>
+<summary><strong>Direct-Launch Ports (click to expand)</strong></summary>
+
+| App | Folder / README | Notes |
+|---|---|---|
+| **Carmageddon** *(New)* | [apps/carma-go/](apps/carma-go/) | Direct-launch port (`launch_mode: "direct"`) |
+| **Grand Theft Auto 2** *(New)* | [apps/gta2-go/](apps/gta2-go/) | Decomp port with cheats, zoom, target line, low-overhead audio, Core Manager store `[0x200000, 0x900000)` |
+| **Ridge Racer** *(New)* | [apps/rr-go/](apps/rr-go/) | Direct-launch port with performance optimizations |
+| **Pokemon Emerald** *(New)* | [apps/emerald-go/](apps/emerald-go/) | Direct-launch port with New Game+, legendary encounters, fixed saves/states |
+| **Pokemon FireRed** *(New)* | [apps/firered-go/](apps/firered-go/) | Direct-launch port with compact 4-bit Neo launcher art |
+| **Fallout 1** *(Updated)* | [apps/fallout-go/](apps/fallout-go/) | Fallout 1 only, direct launch, 6 MB SPI Flash art cache (`[0x280000, 0x880000)`), SWAR 2×2 RGB565 scaling |
+| **Tomb Raider** *(Updated)* | [apps/openlara/](apps/openlara/) | Converted to `launch_mode: "direct"` |
+| **Diablo** *(Updated)* | [apps/devilutionx-go/](apps/devilutionx-go/) | Converted to `launch_mode: "direct"` |
+
+</details>
+
+<details>
+<summary><strong>New Emulators & Homebrew (click to expand)</strong></summary>
+
+| App | Folder / README | Notes |
+|---|---|---|
+| **ThumbyCraft** *(New)* | [apps/thumbycraft/](apps/thumbycraft/) | Homebrew voxel game with compact 4-bit Neo launcher art |
+| **Tiny 386** *(New)* | [apps/tiny386-go/](apps/tiny386-go/) | x86 PC emulator core |
+| **Dreamcast VMU** *(New)* | [apps/vmu-go/](apps/vmu-go/) | Dreamcast VMU emulator core |
+
+</details>
+
+<details>
+<summary><strong>Updated Emulator Cores (click to expand)</strong></summary>
+
+| App | Folder / README | Notes |
+|---|---|---|
+| **Atari 2600 (StellaDS)** | [apps/a26-go/](apps/a26-go/) | Cleaned up unused StellaDS headers/assets and updated `main.cpp` |
+| **Game Boy Advance (dynarec)** | [apps/gbsp/](apps/gbsp/) | Updated gpSP/dynarec sources and `main.c` integration |
+| **Neo Geo Pocket** | [apps/ngp-go/](apps/ngp-go/) | Streamlined RACE core and updated `main.cpp` |
+| **Sega Genesis / Mega Drive** | [apps/gwenesis/](apps/gwenesis/) | Updated VDP memory handling and `main.c` integration |
+
+</details>
+
+<details>
+<summary><strong>Updated Neo Launcher Banner Art (click to expand)</strong></summary>
+
+- [apps/a52-go/](apps/a52-go/) — Atari 5200
+- [apps/a78-go/](apps/a78-go/) — Atari 7800
+- [apps/arcade3d/](apps/arcade3d/) — Arcade 3D
+- [apps/cannonball/](apps/cannonball/) — OutRun
+- [apps/celeste/](apps/celeste/) — Celeste Classic
+- [apps/classicube/](apps/classicube/) — ClassiCube
+- [apps/cnc-go/](apps/cnc-go/) — Command & Conquer
+- [apps/duke3d-go/](apps/duke3d-go/) — Duke Nukem 3D
+- [apps/gameboy-go/](apps/gameboy-go/) — Game Boy / Game Boy Color
+- [apps/gw-go/](apps/gw-go/) — Game & Watch
+- [apps/j2me-go/](apps/j2me-go/) — J2ME
+
+</details>
 
 ## Highlights
 
