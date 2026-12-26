@@ -1,0 +1,7 @@
+{
+  "id": "emerald-go",
+  "title": "Pokemon Emerald",
+  "rom_extensions": ["gba"],
+  "rom_folder": "emerald",
+  "launch_mode": "direct"
+}
