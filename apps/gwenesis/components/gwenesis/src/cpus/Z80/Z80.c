@@ -21,6 +21,7 @@
 #include "Z80.h"
 #include "Tables.h"
 #include <stdio.h>
+#include <stddef.h>
 
 /** INLINE ***************************************************/
 /** C99 standard has "inline", but older compilers used     **/
@@ -64,11 +65,12 @@ INLINE byte OpZ80(word A) { return(RAM[A>>13][A&0x1FFF]); }
 
 #ifdef GENESIS
 #define FAST_RDOP
-/* Z80_RAM is a plain pointer to the 8K sound RAM (mirrored up to 0x3FFF).
-   The old "array of pointers" form only worked because opcode fetches never
-   left the first 8K; masking is both correct and one load cheaper. */
 extern byte *Z80_RAM;
-INLINE byte OpZ80(word A) { return(Z80_RAM[A&0x1FFF]); }
+INLINE byte OpZ80(word A) {
+  if (__builtin_expect(A < 0x8000, 1))
+    return Z80_RAM[A & 0x1FFF];
+  return RdZ80(A);
+}
 #endif
 
 /** FAST_RDOP ************************************************/
@@ -481,6 +483,104 @@ static void CodesFD(register Z80 *R)
 #undef XX
 }
 
+#ifdef EXECZ80
+/* The DD and FD instructions that sound drivers live on, in a compact helper
+ * for the I-cache (CodesDD() and CodesFD() are ~14 KB each): LD r,(IX+d),
+ * LD (IX+d),r or n, BIT/RES/SET n,(IX+d), CP (IX+d), ADD IX,rr, LD IX,nn,
+ * INC and DEC IX. Returns 0 if not handled (falls back to CodesDD/CodesFD). */
+static int IndexZ80(register Z80 *R,register pair *XX)
+{
+/* where register N of an opcode is: B C D E H L - A */
+#define REG8(N) (((byte *)R)[(N)==7? offsetof(Z80,AF)+1:offsetof(Z80,BC)+((N)^1)])
+  register word PC=R->PC.W;
+  register unsigned I,V,Base;
+
+  if(PC>=0x7FFC) return(0);
+  I=OpZ80(PC);
+  V=OpZ80(PC+1);
+  Base=(word)(XX->W+(offset)V);
+  if((I&0xC0)==0x40)
+  {
+    if((I&7)==6)                        /* LD r,(IX+d)               */
+    {
+      if(I==0x76) return(0);
+      R->PC.W=PC+2;R->ICount-=19;
+      V=RdZ80(Base);I=(I>>3)&7;REG8(I)=V;
+      return(1);
+    }
+    /* LD (IX+d),r ((IX+d),H and L: as CodesXX.h, the real H and L)  */
+    if((I&0xF8)!=0x70) return(0);
+    R->PC.W=PC+2;R->ICount-=19;
+    I&=7;WrZ80(Base,REG8(I));
+    return(1);
+  }
+  if(I<0x40)
+  {
+    if((I&0xCF)==0x09)                  /* ADD IX,rr                 */
+    {
+      I>>=4;
+      I=I==3? R->SP.W:I==2? XX->W:(&R->BC)[I].W;
+      R->PC.W=PC+1;R->ICount-=15;
+      V=XX->W+I;
+      R->AF.B.l=(R->AF.B.l&~(H_FLAG|N_FLAG|C_FLAG))|
+        ((XX->W^I^V)&0x1000? H_FLAG:0)|(V>>16);
+      XX->W=V;
+      return(1);
+    }
+    if(I==0x21) { R->PC.W=PC+3;R->ICount-=14;XX->W=V|OpZ80(PC+2)<<8;return(1); }
+    if(I==0x23) { R->PC.W=PC+1;R->ICount-=10;XX->W++;return(1); }
+    if(I==0x2B) { R->PC.W=PC+1;R->ICount-=10;XX->W--;return(1); }
+    if(I!=0x36) return(0);
+    R->PC.W=PC+3;R->ICount-=19;
+    WrZ80(Base,OpZ80(PC+2));
+    return(1);
+  }
+  if(I==0xBE)                           /* CP (IX+d)                 */
+  {
+    R->PC.W=PC+2;R->ICount-=19;
+    I=RdZ80(Base);
+    Base=R->AF.B.h;
+    V=Base-I;
+    R->AF.B.l=N_FLAG|((Base^I)&(Base^V)&0x80? V_FLAG:0)|((V>>8)&C_FLAG)|
+      ZSTable[V&0xFF]|((Base^I^V)&H_FLAG);
+    return(1);
+  }
+  if(I!=PFX_CB) return(0);
+  I=OpZ80(PC+2);
+  if(I<0x40||((I&7)!=6&&I>=0x80)) return(0);
+  R->PC.W=PC+3;R->ICount-=I<0x80? 20:23;
+  V=RdZ80(Base);
+  if(I<0x80)
+  {
+    V&=1<<((I>>3)&7);
+    R->AF.B.l=(R->AF.B.l&C_FLAG)|H_FLAG|(V? V&S_FLAG:Z_FLAG|P_FLAG);
+    return(1);
+  }
+  if(I&0x40) V|=1<<((I>>3)&7); else V&=~(1<<((I>>3)&7));
+  WrZ80(Base,V);
+  return(1);
+#undef REG8
+}
+
+/* ADC HL,rr (multiplications), compact fast path. */
+static int AdcZ80(register Z80 *R)
+{
+  register unsigned I,V;
+
+  if(R->PC.W>=0x8000) return(0);
+  I=OpZ80(R->PC.W);
+  if((I&0xCF)!=0x4A) return(0);
+  R->PC.W++;R->ICount-=15;
+  I=(I>>4)&3;
+  I=I==3? R->SP.W:(&R->BC)[I].W;
+  V=R->HL.W+I+(R->AF.B.l&C_FLAG);
+  R->AF.B.l=(V>>16)|(~(R->HL.W^I)&(I^V)&0x8000? V_FLAG:0)|
+    ((R->HL.W^I^V)&0x1000? H_FLAG:0)|(V&0xFFFF? 0:Z_FLAG)|((V>>8)&S_FLAG);
+  R->HL.W=V;
+  return(1);
+}
+#endif
+
 /** ResetZ80() ***********************************************/
 /** This function can be used to reset the register struct  **/
 /** before starting execution with Z80(). It sets the       **/
@@ -521,34 +621,13 @@ int GetRunCyclesZ80(register Z80 *R)
 {
   return(R->ICount - R->RunCycles);
 }
-/* Fast paths for the sound RAM.  The Z80 driver keeps its variables and its
-   stack below 0x4000, so nearly every data access can be served inline
-   instead of going through the RdZ80()/WrZ80() call in z80inst.c. */
-byte RdZ80Slow(word A);
-void WrZ80Slow(word A, byte V);
-
-#define RdZ80(A) \
-  ({ word _a=(A); (_a<0x4000)? zram[_a&0x1FFF] : RdZ80Slow(_a); })
-#define WrZ80(A,V) \
-  do { word _a=(A); byte _v=(V); \
-       if(_a<0x4000) zram[_a&0x1FFF]=_v; else WrZ80Slow(_a,_v); } while(0)
-#define OpZ80(A) (zram[(A)&0x1FFF])
-
 int ExecZ80(register Z80 *R,register int RunCycles)
 {
   register byte I;
   register pair J;
-#ifdef HOST_PROFILE
-  extern unsigned long long host_z80_instrs;
-#endif
-  /* restrict: the sound RAM never aliases the Z80 register block, so the
-     compiler may keep ICount/PC in registers across RAM accesses instead of
-     storing them back after every opcode. */
-  register byte * __restrict zram = Z80_RAM;
   R->RunCycles = R->ICount;
-  R->ICount = RunCycles;
 
-  for(;;)
+  for(R->ICount=RunCycles;;)
   {
     while(R->ICount>0)
     {
@@ -562,9 +641,6 @@ int ExecZ80(register Z80 *R,register int RunCycles)
 
       /* Read opcode and count cycles */
       I=OpZ80(R->PC.W++);
-#ifdef HOST_PROFILE
-      host_z80_instrs++;
-#endif
       /* Count cycles */
       R->ICount-=Cycles[I];
 
@@ -573,34 +649,32 @@ int ExecZ80(register Z80 *R,register int RunCycles)
       {
 #include "Codes.h"
         case PFX_CB: CodesCB(R);break;
-        case PFX_ED: CodesED(R);break;
-        case PFX_FD: CodesFD(R);break;
-        case PFX_DD: CodesDD(R);break;
+        case PFX_ED: if(!AdcZ80(R)) CodesED(R);break;
+        case PFX_FD: if(!IndexZ80(R,&R->IY)) CodesFD(R);break;
+        case PFX_DD: if(!IndexZ80(R,&R->IX)) CodesDD(R);break;
+      }
+
+      /* Unless we have come here after EI, exit */
+      if (__builtin_expect((R->IFF & IFF_EI) || ((R->IRequest != INT_NONE) && (R->IRequest != INT_QUIT)), 0))
+      {
+        if(!(R->IFF&IFF_EI))
+        {
+          /* Interrupt CPU if needed */
+          IntZ80(R,R->IRequest);
+        }
+        else
+        {
+          /* Done with AfterEI state */
+          R->IFF=(R->IFF&~IFF_EI)|IFF_1;
+          /* Restore the ICount */
+          R->ICount+=R->IBackup-1;
+        }
       }
     }
-
-    /* EI takes effect after the instruction that follows it.  The EI opcode
-       sets ICount to 1, so we get here exactly one instruction later. */
-    if(R->IFF&IFF_EI)
-    {
-      /* Done with AfterEI state, restore the ICount */
-      R->IFF=(R->IFF&~IFF_EI)|IFF_1;
-      R->ICount+=R->IBackup-1;
-      if(R->ICount>0) continue;
-    }
-
-    /* Sample interrupts once per slice instead of after every opcode: the
-       IRQ line can only change between calls to ExecZ80(), so the handler
-       starts at the same point in emulated time. */
-    if((R->IRequest!=INT_NONE)&&(R->IRequest!=INT_QUIT)) IntZ80(R,R->IRequest);
 
     return(R->ICount);
   }
 }
-
-#undef RdZ80
-#undef WrZ80
-#undef OpZ80
 #endif /* EXECZ80 */
 
 /** IntZ80() *************************************************/
@@ -633,6 +707,9 @@ void IntZ80(Z80 *R,word Vector)
 
     /* Further interrupts off */
     R->IFF&=~(IFF_1|IFF_2|IFF_EI);
+
+    /* Acknowledge cost: 13 cycles (19 in IM2) */
+    R->ICount-=R->IFF&IFF_IM2? 19:13;
 
     /* If in IM2 mode... */
     if(R->IFF&IFF_IM2)

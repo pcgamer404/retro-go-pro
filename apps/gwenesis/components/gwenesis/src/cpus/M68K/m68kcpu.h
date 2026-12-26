@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <limits.h>
 
 #if M68K_EMULATE_ADDRESS_ERROR
@@ -856,40 +857,37 @@ INLINE uint m68ki_read_imm_32(void)
  */
  /*** BZHXX ***/
 
-/* VDP port accessors live in gwenesis_vdp_mem.c.  Calling them directly for
-   0xC0xxxx skips the generic bus decoder, and games poll the VDP status
-   register in tight loops. */
-unsigned int gwenesis_vdp_read_memory_8(unsigned int address);
-unsigned int gwenesis_vdp_read_memory_16(unsigned int address);
-void gwenesis_vdp_write_memory_8(unsigned int address, unsigned int value);
-void gwenesis_vdp_write_memory_16(unsigned int address, unsigned int value);
+static uint32 m68k_side_effect_cnt;
+static uint32 m68k_idle_pc;
+static uint32 m68k_idle_se_cnt;
+static uint32 m68k_idle_cycles;
+static uint32 m68k_idle_sr;
+static uint32 m68k_idle_dar[16];
+static int    m68k_idle_armed;
 
-static uint m68ki_read_8_slow(uint a);
-static uint m68ki_read_16_slow(uint a);
-static void m68ki_write_8_slow(uint a, uint value);
-static void m68ki_write_16_slow(uint a, uint value);
+extern unsigned int gwenesis_rom_fast_limit;
 
 INLINE uint m68ki_read_8(uint address)
 {
-  uint a = ADDRESS_68K(address);
 
   m68ki_set_fc(FLAG_S | m68ki_get_address_space()) /* auto-disable (see m68kcpu.h) */
 
-	if (a >= 0xFF0000) return FETCH8RAM(a);
-	if (a <  0x800000) return FETCH8ROM(a);
-	return m68ki_read_8_slow(a);
+	if (ADDRESS_68K(address) < gwenesis_rom_fast_limit) return FETCH8ROM(ADDRESS_68K(address));
+	if (ADDRESS_68K(address) >= 0xFF0000) return FETCH8RAM(ADDRESS_68K(address));
+	m68k_side_effect_cnt++;
+	return m68k_read_memory_8(ADDRESS_68K(address));
 
 }
 
 INLINE uint m68ki_read_16(uint address)
 {
-  uint a = ADDRESS_68K(address);
 
   m68ki_set_fc(FLAG_S | m68ki_get_address_space()) /* auto-disable (see m68kcpu.h) */
  
-	if (a >= 0xFF0000) return FETCH16RAM(a);
-	if (a <  0x800000) return FETCH16ROM(a);
-	return m68ki_read_16_slow(a);
+ 	if (ADDRESS_68K(address) < gwenesis_rom_fast_limit) return FETCH16ROM(ADDRESS_68K(address));
+	if (ADDRESS_68K(address) >= 0xFF0000) return FETCH16RAM(ADDRESS_68K(address));
+	m68k_side_effect_cnt++;
+	return m68k_read_memory_16(ADDRESS_68K(address));
 
 }
 
@@ -897,64 +895,39 @@ INLINE uint m68ki_read_32(uint address)
 {
 
   m68ki_set_fc(FLAG_S | m68ki_get_address_space()) /* auto-disable (see m68kcpu.h) */
-	if (ADDRESS_68K(address) <  0x800000) return FETCH32ROM(ADDRESS_68K(address));
+	if (ADDRESS_68K(address) < gwenesis_rom_fast_limit) return FETCH32ROM(ADDRESS_68K(address));
 	if (ADDRESS_68K(address) >= 0xFF0000) return FETCH32RAM(ADDRESS_68K(address));
+	m68k_side_effect_cnt++;
 	return m68k_read_memory_32(ADDRESS_68K(address));
 }
 
 INLINE void m68ki_write_8(uint address, uint value)
 {
-  uint a = ADDRESS_68K(address);
 
   m68ki_set_fc(FLAG_S | FUNCTION_CODE_USER_DATA) /* auto-disable (see m68kcpu.h) */
-        if (a >= 0xFF0000) {
-          WRITE8RAM(a, value);
+        m68k_side_effect_cnt++;
+        if (ADDRESS_68K(address) >= 0xFF0000) {
+          WRITE8RAM(ADDRESS_68K(address), value);
         } else
-        m68ki_write_8_slow(a, value);
+        m68k_write_memory_8(ADDRESS_68K(address), value);
 }
 
 INLINE void m68ki_write_16(uint address, uint value)
 {
-  uint a = ADDRESS_68K(address);
 
   m68ki_set_fc(FLAG_S | FUNCTION_CODE_USER_DATA) /* auto-disable (see m68kcpu.h) */
-        if (a >= 0xFF0000) {
-          WRITE16RAM(a, value);
+        m68k_side_effect_cnt++;
+        if (ADDRESS_68K(address) >= 0xFF0000) {
+          WRITE16RAM(ADDRESS_68K(address), value);
         } else
-	m68ki_write_16_slow(a, value);
-}
-
-/* Cold paths: VDP ports, IO, Z80 window and anything else the bus decodes.
-   Kept out of line so the RAM/ROM fast paths stay tiny and get inlined into
-   every opcode. */
-static uint m68ki_read_8_slow(uint a)
-{
-  if ((a & 0xFF0000) == 0xC00000) return gwenesis_vdp_read_memory_8(a);
-  return m68k_read_memory_8(a);
-}
-
-static uint m68ki_read_16_slow(uint a)
-{
-  if ((a & 0xFF0000) == 0xC00000) return gwenesis_vdp_read_memory_16(a);
-  return m68k_read_memory_16(a);
-}
-
-static void m68ki_write_8_slow(uint a, uint value)
-{
-  if ((a & 0xFF0000) == 0xC00000) gwenesis_vdp_write_memory_8(a, value);
-  else m68k_write_memory_8(a, value);
-}
-
-static void m68ki_write_16_slow(uint a, uint value)
-{
-  if ((a & 0xFF0000) == 0xC00000) gwenesis_vdp_write_memory_16(a, value);
-  else m68k_write_memory_16(a, value);
+	m68k_write_memory_16(ADDRESS_68K(address), value);
 }
 
 INLINE void m68ki_write_32(uint address, uint value)
 {
 
   m68ki_set_fc(FLAG_S | FUNCTION_CODE_USER_DATA) /* auto-disable (see m68kcpu.h) */
+        m68k_side_effect_cnt++;
         if (ADDRESS_68K(address) >= 0xFF0000) {
           WRITE32RAM(ADDRESS_68K(address), value);
         } else
@@ -1259,14 +1232,51 @@ INLINE void m68ki_jump_vector(uint vector)
  * So far I've found no problems with not calling pc_changed for 8 or 16
  * bit branches.
  */
+static void m68ki_check_idle_loop(void)
+{
+  if (REG_PC == m68k_idle_pc && m68k_side_effect_cnt == m68k_idle_se_cnt)
+  {
+    uint32 sr = m68ki_get_sr();
+    if (m68k_idle_armed)
+    {
+      if (sr == m68k_idle_sr && memcmp(m68k_idle_dar, REG_DA, sizeof(m68k_idle_dar)) == 0)
+      {
+        uint loop_cyc = m68ki_cpu.cycles - m68k_idle_cycles;
+        if (loop_cyc > 0 && m68ki_cpu.cycles < m68ki_cpu.cycle_end)
+        {
+          uint rem = m68ki_cpu.cycle_end - m68ki_cpu.cycles;
+          m68ki_cpu.cycles += (rem / loop_cyc) * loop_cyc;
+        }
+        return;
+      }
+    }
+    memcpy(m68k_idle_dar, REG_DA, sizeof(m68k_idle_dar));
+    m68k_idle_sr = sr;
+    m68k_idle_cycles = m68ki_cpu.cycles;
+    m68k_idle_armed = 1;
+  }
+  else
+  {
+    m68k_idle_pc = REG_PC;
+    m68k_idle_se_cnt = m68k_side_effect_cnt;
+    m68k_idle_armed = 0;
+  }
+}
+
 INLINE void m68ki_branch_8(uint offset)
 {
-  REG_PC += MAKE_INT_8(offset);
+  sint8 disp = MAKE_INT_8(offset);
+  REG_PC += disp;
+  if (disp < 0)
+    m68ki_check_idle_loop();
 }
 
 INLINE void m68ki_branch_16(uint offset)
 {
-  REG_PC += MAKE_INT_16(offset);
+  sint16 disp = MAKE_INT_16(offset);
+  REG_PC += disp;
+  if (disp < 0)
+    m68ki_check_idle_loop();
 }
 
 INLINE void m68ki_branch_32(uint offset)

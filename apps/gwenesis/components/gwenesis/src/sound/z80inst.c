@@ -78,9 +78,6 @@ void z80_start() {
     reset_once=0;
     bus_ack=0;
     zclk=0;
-    /* Power-on default: bank $000000-$007FFF. Without this a bank left over
-       from the previous game would make the new Z80 driver read the wrong
-       32 KB window. */
     Z80_BANK = 0;
 }
 
@@ -146,12 +143,10 @@ void z80_write_ctrl(unsigned int address, unsigned int value) {
   } else if (address == 0x1200) // RESET
   {
     z80_log(__FUNCTION__,"RESET = %d, current=%d", value,reset);
-
-    if ((value & 1) == 0) {
+  
+    if (!(value & 1)) {
       reset = 1;
     } else {
-      /* The Z80 is reset by the 0->1 transition only; some games write the
-         release value several times and must not lose their driver state. */
       if (reset)
         z80_pulse_reset();
       reset = 0;
@@ -160,14 +155,28 @@ void z80_write_ctrl(unsigned int address, unsigned int value) {
   }
 }
 
+unsigned int z80_read_busack_word(void) {
+  z80_sync();
+  unsigned int pc = m68k_get_reg(M68K_REG_PC);
+  unsigned int data = m68k_read_disassembler_16(pc);
+  if (bus_ack == 1 && reset == 0)
+    return data & 0xFEFFu;
+  return data | 0x0100u;
+}
+
 unsigned int z80_read_ctrl(unsigned int address) {
 
   z80_sync();
 
   if (address == 0x1100) {
-
-    z80_log(__FUNCTION__,"RUNNING = %d ", bus_ack ? 0 : 1);
-    return bus_ack == 1 ? 0 : 1;
+    unsigned int pc = m68k_get_reg(M68K_REG_PC);
+    unsigned int data = m68k_read_memory_8(pc);
+    if (bus_ack == 1 && reset == 0)
+      data &= 0xFEu;
+    else
+      data |= 0x01u;
+    z80_log(__FUNCTION__,"RUNNING = %d ", data);
+    return data;
 
   } else if (address == 0x1101) {
     return 0x00;
@@ -224,8 +233,7 @@ unsigned int zbankreg_mem_r8(unsigned int address)
 }
 
 static inline void zbankreg_mem_w8(unsigned int value) {
-  Z80_BANK >>= 1;
-  Z80_BANK |= (value & 1) << 8;
+  Z80_BANK = ((Z80_BANK >> 1) | ((value & 1) << 8)) & 0x1FF;
   z80_log(__FUNCTION__,"Z80 bank points to: %06x", Z80_BANK << 15);
   return;
 }
@@ -270,11 +278,7 @@ word LoopZ80(register Z80 *R)
     return 0;
 }
 
-byte RdZ80Slow(register word Addr) {
-#ifdef HOST_PROFILE
-  extern unsigned long long host_z80_slow_rd;
-  host_z80_slow_rd++;
-#endif
+byte RdZ80(register word Addr) {
 
   if (Addr < 0x4000)
     return Z80_RAM[Addr & 0x1FFF];
@@ -292,17 +296,9 @@ byte RdZ80Slow(register word Addr) {
   return 0xFF;
 }
 
-byte RdZ80(register word Addr) {
-  return RdZ80Slow(Addr);
-}
-
 extern int system_clock;
 
-void WrZ80Slow(register word Addr, register byte Value) {
-#ifdef HOST_PROFILE
-  extern unsigned long long host_z80_slow_wr;
-  host_z80_slow_wr++;
-#endif
+void WrZ80(register word Addr, register byte Value) {
 
   // ZRAM & mirror
   if (Addr < 0x4000) {
@@ -338,10 +334,6 @@ void WrZ80Slow(register word Addr, register byte Value) {
   }
   z80_log("Z80","WrZ80  %x %x", Addr, Value);
 
-}
-
-void WrZ80(register word Addr, register byte Value) {
-  WrZ80Slow(Addr, Value);
 }
 
 
