@@ -1,0 +1,7 @@
+{
+  "id": "rr-go",
+  "title": "Ridge Racer",
+  "launch_mode": "direct",
+  "rom_extensions": ["iso"],
+  "rom_folder": "rr"
+}

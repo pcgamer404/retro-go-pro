@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "id": "rr-go",
+  "title": "Ridge Racer",
+  "version": "",
+  "launch_mode": "direct",
+  "rom_extensions": [
+    "iso"
+  ],
+  "rom_folder": "rr",
+  "art": [
+    "background.png",
+    "logo.png",
+    "banner.png"
+  ]
+}
