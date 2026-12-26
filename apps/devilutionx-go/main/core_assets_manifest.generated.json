@@ -3,7 +3,7 @@
   "id": "devilutionx-go",
   "title": "Diablo",
   "version": "",
-  "launch_mode": "rom",
+  "launch_mode": "direct",
   "rom_extensions": [
     "mpq"
   ],
