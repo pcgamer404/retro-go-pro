@@ -84,17 +84,25 @@ For the full feature set, supported hardware list and general documentation, see
 
 **Nintendo**: NES, SNES, GB, GBC, GBA (dynarec), Game & Watch
 
-**Sega**: Game Gear, Master System, Genesis, SG-1000
+**Sega**: Game Gear, Master System, Genesis / Mega Drive, SG-1000, Dreamcast VMU (`vmu-go`)
 
 **Atari**: 2600, 5200, 7800, Lynx
 
-**Arcade**: MAME (`mame-go`)
+**Computers**: Commodore 64, Commodore Amiga (`amiga-go`), MSX, Sinclair ZX Spectrum (`zx-go`), x86 PC (`tiny386-go`)
 
-**Other**: MSX, PC Engine, ColecoVision, WonderSwan, Neo Geo Pocket (+ Color), Commodore 64, PICO-8 *(slow)*
+**Arcade**: MAME (`mame-go`), Arcade 3D (`arcade3d`)
+
+**Other**: PC Engine, ColecoVision, WonderSwan (+ Color), Neo Geo Pocket (+ Color), J2ME (`j2me-go`), ScummVM (`scummvm-go`), PICO-8 *(slow)*
 
 ## Ports
 
-DOOM, Wolfenstein 3D, Duke Nukem 3D, Celeste Classic (PICO-8 port), Outrun, ClassiCube (open-source Minecraft clone), OpenLara (Tomb Raider), Super Mario 64 *(very slow)*, The Oregon Trail
+<details>
+<summary><strong>All Ports & Direct-Launch Games (click to expand)</strong></summary>
+
+- **Direct-launch (`Ports` tab):** [Carmageddon](apps/carma-go/) · [Castlevania: SotN](apps/sotn-go/) · [Diablo](apps/devilutionx-go/) · [Fallout 1](apps/fallout-go/) · [Grand Theft Auto 2](apps/gta2-go/) · [Oregon Trail](apps/oregontrail/) · [Pokemon Emerald](apps/emerald-go/) · [Pokemon FireRed](apps/firered-go/) · [Ridge Racer](apps/rr-go/) · [Tomb Raider (`OpenLara`)](apps/openlara/)
+- **ROM/data-launch ports:** [Celeste Classic](apps/celeste/) · [ClassiCube](apps/classicube/) · [Command & Conquer](apps/cnc-go/) · [DOOM (`prboom-go`)](apps/prboom-go/) · [Duke Nukem 3D](apps/duke3d-go/) · [GTA Vice City](apps/gtavc-go/) · [Jazz Jackrabbit](apps/openjazz/) · [Mario Kart 64](apps/mk64-go/) · [OutRun (`cannonball`)](apps/cannonball/) · [Quake](apps/quake-go/) · [Quake II](apps/quake2-go/) · [Rise of the Triad](apps/rott/) · [Super Mario 64](apps/sm64-go/) *(slow)* · [ThumbyCraft](apps/thumbycraft/) · [Tyrian](apps/opentyrian/) · [Wolfenstein 3D](apps/wolf4sdl/)
+
+</details>
 
 > **Note:** Ports require your own legally obtained game files. None are included.
 
@@ -116,17 +124,17 @@ Drop `retro_go_assistant.py` (or the built `.exe`) next to `rg_tool.py` and run 
 ### Core Manager
 
 Emulator cores and ports no longer need a fixed partition each: they are
-installed into a shared flash pool at runtime. A core is a normal `.bin`, which
-`python rg_tool.py build-core <app>` produces in `cores/`.
+installed into a shared flash pool (`apps`) at runtime. A core is a normal `.bin`, which
+`python rg_tool.py build-core <app>` produces in `apps_bin/`.
 
-1. Copy the `.bin` files to `/sd/cores/` on the SD card.
+1. Copy the `.bin` files to `/sd/apps/` on the SD card.
 2. Launcher **About** → **Core manager**.
 3. **Install from SD** → pick a file. **Boot now** starts it after a restart,
    **Delete** frees its space, **Format** clears the list.
 
-Installed cores show up as normal launcher tabs.
+Installed ROM cores show up as normal launcher tabs, and `launch_mode: "direct"` ports are grouped under the unified **Ports** tab.
 
-The list is kept in two flash copies plus `/sd/cores/manifest.bak`. If both
+The list is kept in two flash copies plus `/sd/apps/manifest.bak`. If both
 flash copies get damaged, the launcher restores from the SD copy and logs
 `Core manifest was missing, restored N core(s)`. Nothing erases the list at
 power-on, so a hung game cannot make installed cores disappear — use
@@ -259,8 +267,8 @@ python rg_tool.py --target=my-handheld build-img launcher nes doom
 # Clean release build
 python rg_tool.py --target=my-handheld release
 
-# Build one emulator/port core and stage it in cores/ (then copy to /sd/cores)
-python rg_tool.py --target=my-handheld build-core quake2-go
+# Build one emulator/port core and stage it in apps_bin/ (then copy to /sd/apps/)
+python rg_tool.py --target=my-handheld build-core fallout-go
 ```
 
 ### Flashing
