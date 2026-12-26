@@ -1,7 +1,7 @@
 {
   "id": "openlara",
   "title": "Tomb Raider",
-  "launch_mode": "rom",
+  "launch_mode": "direct",
   "rom_extensions": ["tr1"],
   "rom_folder": "openlara"
 }
