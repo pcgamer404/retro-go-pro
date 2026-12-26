@@ -126,6 +126,48 @@ static rg_gui_event_t color_theme_cb(rg_gui_option_t *option, rg_gui_event_t eve
     return RG_DIALOG_VOID;
 }
 
+static rg_gui_event_t launcher_mode_cb(rg_gui_option_t *option, rg_gui_event_t event)
+{
+    const char *modes[LAUNCHER_MODE_COUNT] = {_("Classic"), _("Neo")};
+    const int max = LAUNCHER_MODE_COUNT - 1;
+
+    if (event == RG_DIALOG_PREV && --gui.launcher_mode < 0)
+        gui.launcher_mode = max;
+    if (event == RG_DIALOG_NEXT && ++gui.launcher_mode > max)
+        gui.launcher_mode = 0;
+
+    gui.launcher_mode %= LAUNCHER_MODE_COUNT;
+
+    if (event == RG_DIALOG_PREV || event == RG_DIALOG_NEXT)
+    {
+        if (gui.launcher_mode == LAUNCHER_MODE_NEO)
+            gui.browse = true;
+        return RG_DIALOG_REDRAW;
+    }
+
+    strcpy(option->value, modes[gui.launcher_mode]);
+    return RG_DIALOG_VOID;
+}
+
+static rg_gui_event_t neo_bg_mode_cb(rg_gui_option_t *option, rg_gui_event_t event)
+{
+    const char *modes[NEO_BG_COUNT] = {_("Default"), _("Per-game")};
+    const int max = NEO_BG_COUNT - 1;
+
+    if (event == RG_DIALOG_PREV && --gui.neo_bg_mode < 0)
+        gui.neo_bg_mode = max;
+    if (event == RG_DIALOG_NEXT && ++gui.neo_bg_mode > max)
+        gui.neo_bg_mode = 0;
+
+    gui.neo_bg_mode %= NEO_BG_COUNT;
+
+    if (event == RG_DIALOG_PREV || event == RG_DIALOG_NEXT)
+        return RG_DIALOG_REDRAW;
+
+    strcpy(option->value, modes[gui.neo_bg_mode]);
+    return RG_DIALOG_VOID;
+}
+
 static rg_gui_event_t startup_app_cb(rg_gui_option_t *option, rg_gui_event_t event)
 {
     const char *modes[] = {_("Last game"), _("Launcher")};
@@ -170,6 +212,158 @@ static rg_gui_event_t webui_switch_cb(rg_gui_option_t *option, rg_gui_event_t ev
 }
 #endif
 
+enum {
+    SET_ACT_LAUNCHER = 1,
+    SET_ACT_NEO_BG,
+    SET_ACT_APPS,
+    SET_ACT_WEBUI,
+    SET_ACT_OPTIONS,
+    SET_ACT_ABOUT,
+    SET_ACT_CRC,
+};
+
+static void settings_tab_refresh(tab_t *tab)
+{
+    if (!tab)
+        return;
+
+    struct {
+        int id;
+        char text[64];
+    } entries[8];
+    int n = 0;
+
+    entries[n].id = SET_ACT_LAUNCHER;
+    snprintf(entries[n].text, sizeof(entries[n].text), "Launcher: %s",
+             gui.launcher_mode == LAUNCHER_MODE_NEO ? "Neo" : "Classic");
+    n++;
+
+    entries[n].id = SET_ACT_NEO_BG;
+    snprintf(entries[n].text, sizeof(entries[n].text), "Neo Background: %s",
+             gui.neo_bg_mode == NEO_BG_PER_GAME ? "Per-game" : "Default");
+    n++;
+
+    entries[n].id = SET_ACT_APPS;
+    snprintf(entries[n].text, sizeof(entries[n].text), "App Manager");
+    n++;
+
+#ifdef RG_ENABLE_NETWORKING
+    entries[n].id = SET_ACT_WEBUI;
+    snprintf(entries[n].text, sizeof(entries[n].text), "File Server: %s",
+             rg_settings_get_number(NS_APP, SETTING_WEBUI, 0) ? "On" : "Off");
+    n++;
+#endif
+
+    entries[n].id = SET_ACT_OPTIONS;
+    snprintf(entries[n].text, sizeof(entries[n].text), "All Options & Network");
+    n++;
+
+    entries[n].id = SET_ACT_ABOUT;
+    snprintf(entries[n].text, sizeof(entries[n].text), "About / Software Info");
+    n++;
+
+    entries[n].id = SET_ACT_CRC;
+    snprintf(entries[n].text, sizeof(entries[n].text), "Build CRC Cache");
+    n++;
+
+    gui_resize_list(tab, n);
+    tab->listbox.sort_mode = SORT_NONE;
+    for (int i = 0; i < n; i++)
+    {
+        snprintf(tab->listbox.items[i].text, sizeof(tab->listbox.items[i].text), "%s", entries[i].text);
+        tab->listbox.items[i].order = entries[i].id;
+        tab->listbox.items[i].group = 0;
+        tab->listbox.items[i].arg = NULL;
+    }
+    if (tab->listbox.cursor >= n)
+        tab->listbox.cursor = n - 1;
+    gui_set_status(tab, "System", "");
+}
+
+static void settings_tab_handler(gui_event_t event, void *arg)
+{
+    tab_t *tab = (tab_t *)arg;
+    if (event == TAB_INIT || event == TAB_ENTER || event == TAB_REFRESH)
+    {
+        settings_tab_refresh(tab);
+        return;
+    }
+    if (event != TAB_ACTION)
+        return;
+
+    listbox_item_t *item = gui_get_selected_item(tab);
+    if (!item)
+        return;
+
+    switch (item->order)
+    {
+        case SET_ACT_LAUNCHER:
+            gui.launcher_mode = (gui.launcher_mode == LAUNCHER_MODE_NEO)
+                              ? LAUNCHER_MODE_CLASSIC : LAUNCHER_MODE_NEO;
+            if (gui.launcher_mode == LAUNCHER_MODE_NEO)
+                gui.browse = true;
+            gui_save_config();
+            settings_tab_refresh(tab);
+            break;
+
+        case SET_ACT_NEO_BG:
+            gui.neo_bg_mode = (gui.neo_bg_mode == NEO_BG_PER_GAME)
+                            ? NEO_BG_DEFAULT : NEO_BG_PER_GAME;
+            gui_save_config();
+            settings_tab_refresh(tab);
+            break;
+
+        case SET_ACT_APPS: {
+            rg_gui_option_t opt = {0, _("App manager"), NULL, RG_DIALOG_FLAG_NORMAL, &core_manager_cb};
+            core_manager_cb(&opt, RG_DIALOG_ENTER);
+            break;
+        }
+
+#ifdef RG_ENABLE_NETWORKING
+        case SET_ACT_WEBUI: {
+            bool enabled = !rg_settings_get_number(NS_APP, SETTING_WEBUI, 0);
+            webui_stop();
+            if (enabled)
+                webui_start();
+            rg_settings_set_number(NS_APP, SETTING_WEBUI, enabled);
+            rg_settings_commit();
+            settings_tab_refresh(tab);
+            break;
+        }
+#endif
+
+        case SET_ACT_OPTIONS:
+            rg_gui_options_menu();
+            gui_update_theme();
+            gui_save_config();
+            rg_settings_commit();
+            settings_tab_refresh(tab);
+            break;
+
+        case SET_ACT_ABOUT:
+            rg_gui_about_menu();
+            break;
+
+        case SET_ACT_CRC:
+            rg_input_wait_for_key(RG_KEY_ANY, false, 1000);
+#ifdef RG_ENABLE_NETWORKING
+            webui_stop();
+#endif
+            crc_cache_prebuild();
+            break;
+
+        default:
+            break;
+    }
+}
+
+static void settings_tab_init(void)
+{
+    tab_t *tab = gui_add_tab("settings", "Settings", NULL, settings_tab_handler);
+    if (tab)
+        settings_tab_refresh(tab);
+}
+
 static void retro_loop(void)
 {
     tab_t *tab = NULL;
@@ -184,6 +378,7 @@ static void retro_loop(void)
     gui_init(app->isColdBoot);
     applications_init();
     bookmarks_init();
+    settings_tab_init();
     // browser_init();
 
 #ifdef RG_ENABLE_NETWORKING
@@ -272,7 +467,55 @@ static void retro_loop(void)
             redraw_pending = true;
         }
 
-        if (gui.browse)
+        if (gui.launcher_mode == LAUNCHER_MODE_NEO)
+        {
+            if (!gui.browse)
+                gui.browse = true;
+
+            if (joystick == RG_KEY_LEFT) {
+                change_tab = -1;
+            }
+            else if (joystick == RG_KEY_RIGHT) {
+                change_tab = 1;
+            }
+            else if (joystick == RG_KEY_UP) {
+                gui_scroll_list(tab, SCROLL_LINE, -1);
+                redraw_pending = true;
+            }
+            else if (joystick == RG_KEY_DOWN) {
+                gui_scroll_list(tab, SCROLL_LINE, 1);
+                redraw_pending = true;
+            }
+            else if (joystick == RG_KEY_SELECT) {
+                if (strcmp(tab->name, "settings") != 0)
+                    gui_cycle_sort(tab);
+                redraw_pending = true;
+            }
+            else if (joystick == RG_KEY_START) {
+                if (strcmp(tab->name, "settings") == 0) {
+                    gui_event(TAB_ACTION, tab);
+                } else {
+                    listbox_item_t *sel = gui_get_selected_item(tab);
+                    retro_file_t *file = (retro_file_t *)(sel ? sel->arg : NULL);
+                    if (file && file->type == RETRO_TYPE_FOLDER)
+                        gui_event(TAB_ACTION, tab);
+                    else if (file)
+                        application_quick_start(file);
+                }
+                redraw_pending = true;
+            }
+            else if (joystick == RG_KEY_A) {
+                gui_event(TAB_ACTION, tab);
+                redraw_pending = true;
+            }
+            else if (joystick == RG_KEY_B) {
+                if (tab->navpath) {
+                    gui_event(TAB_BACK, tab);
+                    redraw_pending = true;
+                }
+            }
+        }
+        else if (gui.browse)
         {
             if (joystick == RG_KEY_SELECT) {
                 change_tab = -1;
@@ -410,7 +653,9 @@ void event_handler(int event, void *arg)
 static void options_handler(rg_gui_option_t *dest)
 {
     const rg_gui_option_t options[] = {
-        {0, _("Color theme"),  "-", RG_DIALOG_FLAG_NORMAL, &color_theme_cb},
+        {0, _("Launcher"),       "-", RG_DIALOG_FLAG_NORMAL, &launcher_mode_cb},
+        {0, _("Neo background"), "-", RG_DIALOG_FLAG_NORMAL, &neo_bg_mode_cb},
+        {0, _("Color theme"),    "-", RG_DIALOG_FLAG_NORMAL, &color_theme_cb},
         {0, _("Preview"),      "-", RG_DIALOG_FLAG_NORMAL, &show_preview_cb},
         {0, _("Scroll mode"),  "-", RG_DIALOG_FLAG_NORMAL, &scroll_mode_cb},
         {0, _("Start screen"), "-", RG_DIALOG_FLAG_NORMAL, &start_screen_cb},

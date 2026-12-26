@@ -4,6 +4,7 @@
 
 #include "applications.h"
 #include "gui.h"
+#include "neo_ui.h"
 #include "core_pool.h"
 
 #define HEADER_HEIGHT       (50)
@@ -20,6 +21,8 @@ retro_gui_t gui;
 #define SETTING_COLOR_THEME     "ColorTheme"
 #define SETTING_SHOW_PREVIEW    "ShowPreview"
 #define SETTING_SCROLL_MODE     "ScrollMode"
+#define SETTING_LAUNCHER_MODE   "LauncherMode"
+#define SETTING_NEO_BG_MODE     "NeoBgMode"
 #define SETTING_HIDE_TAB(name)  strcat((char[99]){"HideTab."}, (name))
 
 static int max_visible_lines(const tab_t *tab, int *_line_height)
@@ -37,13 +40,17 @@ void gui_init(bool cold_boot)
         .language     = rg_settings_get_number(NS_APP, SETTING_LANGUAGE, 0),
         .color_theme  = rg_settings_get_number(NS_APP, SETTING_COLOR_THEME, 0),
         .start_screen = rg_settings_get_number(NS_APP, SETTING_START_SCREEN, START_SCREEN_AUTO),
-        .show_preview = rg_settings_get_number(NS_APP, SETTING_SHOW_PREVIEW, PREVIEW_MODE_SAVE_COVER),
-        .scroll_mode  = rg_settings_get_number(NS_APP, SETTING_SCROLL_MODE, SCROLL_MODE_CENTER),
-        .width        = rg_display_get_width(),
-        .height       = rg_display_get_height(),
+        .show_preview  = rg_settings_get_number(NS_APP, SETTING_SHOW_PREVIEW, PREVIEW_MODE_SAVE_COVER),
+        .scroll_mode   = rg_settings_get_number(NS_APP, SETTING_SCROLL_MODE, SCROLL_MODE_CENTER),
+        .launcher_mode = rg_settings_get_number(NS_APP, SETTING_LAUNCHER_MODE, LAUNCHER_MODE_NEO),
+        .neo_bg_mode   = rg_settings_get_number(NS_APP, SETTING_NEO_BG_MODE, NEO_BG_DEFAULT),
+        .width         = rg_display_get_width(),
+        .height        = rg_display_get_height(),
     };
     // Auto: Show carousel on cold boot, browser on warm boot (after cleanly exiting an emulator)
-    gui.browse = gui.start_screen == START_SCREEN_BROWSER || (gui.start_screen == START_SCREEN_AUTO && !cold_boot);
+    gui.browse = (gui.launcher_mode == LAUNCHER_MODE_NEO)
+              || gui.start_screen == START_SCREEN_BROWSER
+              || (gui.start_screen == START_SCREEN_AUTO && !cold_boot);
     gui.theme = &gui.themes[gui.color_theme % RG_COUNT(gui.themes)];
     gui.http_lock = false;
     gui.surface = rg_surface_create(gui.width, gui.height, RG_PIXEL_565_LE, MEM_SLOW);
@@ -261,6 +268,8 @@ void gui_save_config(void)
     rg_settings_set_number(NS_APP, SETTING_START_SCREEN, gui.start_screen);
     rg_settings_set_number(NS_APP, SETTING_SHOW_PREVIEW, gui.show_preview);
     rg_settings_set_number(NS_APP, SETTING_SCROLL_MODE, gui.scroll_mode);
+    rg_settings_set_number(NS_APP, SETTING_LAUNCHER_MODE, gui.launcher_mode);
+    rg_settings_set_number(NS_APP, SETTING_NEO_BG_MODE, gui.neo_bg_mode);
     rg_settings_set_number(NS_APP, SETTING_COLOR_THEME, gui.color_theme);
     rg_settings_set_number(NS_APP, SETTING_STARTUP_MODE, gui.startup_mode);
     for (int i = 0; i < gui.tabs_count; i++)
@@ -308,6 +317,45 @@ void gui_sort_list(tab_t *tab)
         return;
 
     qsort((void*)tab->listbox.items, tab->listbox.length, sizeof(listbox_item_t), comp[sort_mode]);
+}
+
+void gui_cycle_sort(tab_t *tab)
+{
+    if (!tab || !tab->listbox.length)
+        return;
+
+    listbox_item_t *cur = gui_get_selected_item(tab);
+    void *selected_arg = cur ? cur->arg : NULL;
+
+    switch (tab->listbox.sort_mode)
+    {
+        case SORT_TEXT_ASC:  tab->listbox.sort_mode = SORT_TEXT_DESC; break;
+        case SORT_TEXT_DESC: tab->listbox.sort_mode = SORT_ID_ASC; break;
+        default:             tab->listbox.sort_mode = SORT_TEXT_ASC; break;
+    }
+
+    gui_sort_list(tab);
+
+    if (selected_arg)
+    {
+        for (int i = 0; i < tab->listbox.length; i++)
+        {
+            if (tab->listbox.items[i].arg == selected_arg)
+            {
+                tab->listbox.cursor = i;
+                break;
+            }
+        }
+    }
+    gui_scroll_list(tab, SCROLL_SET, tab->listbox.cursor);
+}
+
+rg_image_t *gui_load_tab_banner(tab_t *tab)
+{
+    if (!tab)
+        return NULL;
+    retro_app_t *app = tab->arg;
+    return gui_get_image("banner", tab->name, app ? app->partition : NULL);
 }
 
 void gui_resize_list(tab_t *tab, int new_size)
@@ -400,6 +448,10 @@ void gui_redraw(void)
     if (!tab)
     {
         RG_LOGW("No tab to redraw...");
+    }
+    else if (gui.launcher_mode == LAUNCHER_MODE_NEO)
+    {
+        neo_ui_draw(tab);
     }
     else if (gui.browse)
     {

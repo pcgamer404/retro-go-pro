@@ -31,6 +31,10 @@
  * they count as used space. */
 #define CORE_STORE_MK64_START 0x1DF000u
 #define CORE_STORE_MK64_END 0xC00000u
+#define CORE_STORE_GTA2_START 0x200000u
+#define CORE_STORE_GTA2_END 0x900000u
+#define CORE_STORE_FALLOUT_START 0x280000u
+#define CORE_STORE_FALLOUT_END 0x880000u
 
 /* First byte of every ESP image. */
 #define CORE_IMAGE_MAGIC 0xE9
@@ -738,6 +742,8 @@ typedef struct
 
 static const core_store_t core_stores[] = {
     {"mk64-go", CORE_STORE_MK64_START, CORE_STORE_MK64_END},
+    {"gta2-go", CORE_STORE_GTA2_START, CORE_STORE_GTA2_END},
+    {"fallout-go", CORE_STORE_FALLOUT_START, CORE_STORE_FALLOUT_END},
 };
 
 static bool same_core_name(const char *a, const char *b)
@@ -1220,7 +1226,7 @@ bool core_pool_format(void)
 #define CORE_KIND_INSTALL 1
 #define CORE_KIND_FORMAT 2
 
-#define CORE_UI_MAX (CORE_MAX_ENTRIES + 32)
+#define CORE_UI_MAX (CORE_MAX_ENTRIES + 112)
 
 typedef struct
 {

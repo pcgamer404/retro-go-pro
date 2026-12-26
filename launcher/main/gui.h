@@ -46,6 +46,18 @@ typedef enum {
 } sort_mode_t;
 
 typedef enum {
+    LAUNCHER_MODE_CLASSIC = 0,
+    LAUNCHER_MODE_NEO = 1,
+    LAUNCHER_MODE_COUNT,
+} launcher_mode_t;
+
+typedef enum {
+    NEO_BG_DEFAULT = 0,
+    NEO_BG_PER_GAME = 1,
+    NEO_BG_COUNT,
+} neo_bg_mode_t;
+
+typedef enum {
     PREVIEW_MODE_NONE = 0,
     PREVIEW_MODE_COVER_SAVE,
     PREVIEW_MODE_SAVE_COVER,
@@ -127,6 +139,8 @@ typedef struct {
     int start_screen;
     int show_preview;
     int scroll_mode;
+    int launcher_mode;
+    int neo_bg_mode;
     int width;
     int height;
     theme_t themes[4];
@@ -150,6 +164,7 @@ void gui_init_tab(tab_t *tab);
 void gui_deinit_tab(tab_t *tab);
 
 void gui_sort_list(tab_t *tab);
+void gui_cycle_sort(tab_t *tab);
 void gui_scroll_list(tab_t *tab, scroll_whence_t mode, int arg);
 void gui_resize_list(tab_t *tab, int new_size);
 listbox_item_t *gui_get_selected_item(tab_t *tab);

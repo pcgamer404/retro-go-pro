@@ -199,6 +199,28 @@ static void application_start(retro_file_t *file, int load_state)
     safe_switch_app(part, name, path, load_state, flags);
 }
 
+static void crc_cache_save(void);
+
+void application_quick_start(retro_file_t *file)
+{
+    if (!file || !file->app)
+        return;
+    if (file->type == RETRO_TYPE_FILE)
+    {
+        crc_cache_save();
+        gui_save_config();
+        application_start(file, -1);
+    }
+    else if (file->type == RETRO_TYPE_LAUNCH)
+    {
+        char *part = strdup(file->app->partition);
+        char *name = strdup(file->app->short_name);
+        char *args = strdup(file->app->paths.roms);
+        int flags = gui.startup_mode ? RG_BOOT_ONCE : 0;
+        safe_switch_app(part, name, args, -1, flags);
+    }
+}
+
 static uint32_t crc_read_file(retro_file_t *file, bool interactive)
 {
     uint8_t buffer[0x800];
@@ -527,9 +549,10 @@ static void event_handler(gui_event_t event, tab_t *tab)
             }
             else if (file->type == RETRO_TYPE_LAUNCH)
             {
-                char *part = strdup(app->partition);
-                char *name = strdup(app->short_name);
-                char *args = strdup(app->paths.roms);
+                retro_app_t *target = file->app ? file->app : app;
+                char *part = strdup(target->partition);
+                char *name = strdup(target->short_name);
+                char *args = strdup(target->paths.roms);
                 int flags = gui.startup_mode ? RG_BOOT_ONCE : 0;
                 safe_switch_app(part, name, args, -1, flags);
             }
@@ -841,6 +864,8 @@ static bool application_has_core(int index)
 
 static void applications_add_installed_cores(void)
 {
+    retro_app_t *ports_app = NULL;
+
     for (int i = 0; i < core_pool_count(); i++)
     {
         const core_entry_t *entry = core_pool_entry(i);
@@ -857,12 +882,64 @@ static void applications_add_installed_cores(void)
             meta.launch_mode = CORE_LAUNCH_DIRECT;
         }
 
+        if (meta.launch_mode == CORE_LAUNCH_DIRECT)
+        {
+            if (!ports_app)
+            {
+                ports_app = application_add("Ports", "ports", "none", "ports", 0, false, true);
+                if (!ports_app)
+                    continue;
+                ports_app->initialized = true;
+            }
+
+            if (apps_count >= sizeof(apps) / sizeof(apps[0]))
+            {
+                RG_LOGW("Launcher app limit reached; skipping port '%s'", meta.title);
+                continue;
+            }
+
+            retro_app_t *port = calloc(1, sizeof(retro_app_t));
+            if (!port)
+                continue;
+            apps[apps_count++] = port;
+
+            snprintf(port->description, sizeof(port->description), "%s", meta.title);
+            snprintf(port->short_name, sizeof(port->short_name), "%s", meta.id);
+            snprintf(port->partition, sizeof(port->partition), "%s", entry->name);
+            snprintf(port->paths.covers, RG_PATH_MAX, RG_BASE_PATH_COVERS "/%s", port->short_name);
+            snprintf(port->paths.saves, RG_PATH_MAX, RG_BASE_PATH_SAVES "/%s", port->short_name);
+            snprintf(port->paths.roms, sizeof(port->paths.roms), "%s/%s",
+                     RG_BASE_PATH_ROMS, meta.rom_folder);
+            port->available = true;
+            port->initialized = true;
+            port->launch_direct = true;
+
+            if (ports_app->files_count + 1 > ports_app->files_capacity)
+            {
+                size_t new_cap = ports_app->files_capacity + 16;
+                retro_file_t *new_buf = realloc(ports_app->files, new_cap * sizeof(retro_file_t));
+                if (!new_buf)
+                    continue;
+                ports_app->files = new_buf;
+                ports_app->files_capacity = new_cap;
+            }
+
+            ports_app->files[ports_app->files_count++] = (retro_file_t) {
+                .name = rg_unique_string(port->description),
+                .folder = rg_unique_string(ports_app->paths.roms),
+                .type = RETRO_TYPE_LAUNCH,
+                .app = port,
+            };
+            RG_LOGI("Added direct-launch port '%s' (%s) to Ports tab", port->description, entry->name);
+            continue;
+        }
+
         RG_LOGI("Adding installed pool core '%s' as launcher tab '%s' (%s)",
                 entry->name, meta.id,
                 has_metadata ? "bundled metadata" : "legacy metadata");
         retro_app_t *app = application_add(meta.title, meta.id, meta.rom_extensions,
                                            entry->name, 0,
-                                           meta.launch_mode == CORE_LAUNCH_DIRECT,
+                                           false,
                                            true);
         if (app)
         {
