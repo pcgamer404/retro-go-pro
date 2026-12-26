@@ -1,0 +1,7 @@
+{
+  "id": "tiny386-go",
+  "title": "Tiny 386",
+  "launch_mode": "rom",
+  "rom_extensions": ["ini"],
+  "rom_folder": "tiny386"
+}

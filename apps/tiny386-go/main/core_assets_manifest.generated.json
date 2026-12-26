@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "id": "tiny386-go",
+  "title": "Tiny 386",
+  "version": "",
+  "launch_mode": "rom",
+  "rom_extensions": [
+    "ini"
+  ],
+  "rom_folder": "tiny386",
+  "art": [
+    "background.png",
+    "logo.png",
+    "banner.png"
+  ]
+}
