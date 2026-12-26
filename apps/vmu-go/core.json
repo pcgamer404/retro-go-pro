@@ -1,0 +1,7 @@
+{
+  "id": "vmu-go",
+  "title": "Dreamcast VMU",
+  "launch_mode": "rom",
+  "rom_extensions": ["vms", "dci", "bin", "zip"],
+  "rom_folder": "vmu"
+}

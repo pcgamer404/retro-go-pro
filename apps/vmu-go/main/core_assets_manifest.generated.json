@@ -1,0 +1,19 @@
+{
+  "schema": 2,
+  "id": "vmu-go",
+  "title": "Dreamcast VMU",
+  "version": "",
+  "launch_mode": "rom",
+  "rom_extensions": [
+    "bin",
+    "dci",
+    "vms",
+    "zip"
+  ],
+  "rom_folder": "vmu",
+  "art": [
+    "background.png",
+    "logo.png",
+    "banner.png"
+  ]
+}
