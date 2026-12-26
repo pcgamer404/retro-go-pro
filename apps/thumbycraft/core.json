@@ -1,0 +1,7 @@
+{
+  "id": "thumbycraft",
+  "title": "ThumbyCraft",
+  "launch_mode": "rom",
+  "rom_extensions": ["sh"],
+  "rom_folder": "thumbycraft"
+}

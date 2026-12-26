@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "id": "thumbycraft",
+  "title": "ThumbyCraft",
+  "version": "",
+  "launch_mode": "rom",
+  "rom_extensions": [
+    "sh"
+  ],
+  "rom_folder": "thumbycraft",
+  "art": [
+    "background.png",
+    "logo.png",
+    "banner.png"
+  ]
+}
